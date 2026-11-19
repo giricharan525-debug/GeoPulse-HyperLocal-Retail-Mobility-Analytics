@@ -70,7 +70,7 @@ The dataset passed the initial quality checks. No unnecessary records were remov
 The following files were prepared:
 
 1. `cleaned_delhi_gps_data.csv` – Cleaned GPS dataset.
-2. `gps_data_cleaning.py` – Python script used for data cleaning.
+2. `Day9_GPS_Data_Cleaning.ipynb` – Jupyter Notebook containing the complete Python code and data-cleaning steps.
 
 ## 6. Outcome
 
