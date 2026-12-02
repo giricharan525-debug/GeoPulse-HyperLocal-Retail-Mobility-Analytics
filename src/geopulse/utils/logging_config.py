@@ -21,3 +21,4 @@ def get_logger(name: str = "geopulse") -> logging.Logger:
         logger.addHandler(handler)
     logger.setLevel(level)
     return logger
+

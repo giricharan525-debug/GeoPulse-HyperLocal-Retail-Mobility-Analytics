@@ -33,3 +33,4 @@ DEFAULT_SCORING_WEIGHTS: dict[str, float] = {
     "competitor_context": 0.10,
     "rent_cost": 0.10,
 }
+

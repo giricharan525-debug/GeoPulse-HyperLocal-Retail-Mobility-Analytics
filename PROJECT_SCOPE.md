@@ -54,3 +54,4 @@ GeoPulse v1.0 is complete when a reviewer can clone the repository, install `req
 - [ ] Spatial join, hourly aggregation, and unit tests passing (Week 2, Days 8–14)
 - [ ] Interactive Streamlit map, filters, and KPIs working (Week 3, Days 15–21)
 - [ ] Suitability scoring, overlap indicator, E2E tests, and `v1.0.0` release complete (Week 4, Days 22–30)
+

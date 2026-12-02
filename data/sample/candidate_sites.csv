@@ -1,0 +1,9 @@
+candidate_id,candidate_name,latitude,longitude,area_name,estimated_monthly_rent_inr,source_type
+C001,CP Inner Circle Block B,28.6324,77.2179,Connaught Place,420000,synthetic
+C002,CP Outer Ring Radial,28.6292,77.2145,Connaught Place,310000,synthetic
+C003,Karol Bagh Ajmal Khan North,28.6528,77.1918,Karol Bagh,265000,synthetic
+C004,Karol Bagh Metro Plaza,28.6498,77.1889,Karol Bagh,225000,synthetic
+C005,Lajpat Nagar Central Plaza,28.5684,77.2442,Lajpat Nagar,240000,synthetic
+C006,Lajpat Nagar Ring Road Edge,28.5656,77.2411,Lajpat Nagar,195000,synthetic
+C007,Janpath Corner Arcade,28.6248,77.2192,Janpath,290000,synthetic
+C008,Defence Colony Market Block,28.5732,77.2338,Defence Colony,175000,synthetic

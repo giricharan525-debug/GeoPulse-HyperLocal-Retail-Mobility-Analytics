@@ -1,0 +1,308 @@
+{
+  "type": "FeatureCollection",
+  "name": "geopulse_delhi_zones",
+  "crs": {
+    "type": "name",
+    "properties": {
+      "name": "EPSG:4326"
+    }
+  },
+  "features": [
+    {
+      "type": "Feature",
+      "properties": {
+        "zone_id": "Z001",
+        "zone_name": "Connaught Place Commercial Core",
+        "zone_type": "commercial",
+        "area_name": "Connaught Place",
+        "source_type": "synthetic"
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              77.2132,
+              28.628
+            ],
+            [
+              77.2202,
+              28.628
+            ],
+            [
+              77.2202,
+              28.635
+            ],
+            [
+              77.2132,
+              28.635
+            ],
+            [
+              77.2132,
+              28.628
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "zone_id": "Z002",
+        "zone_name": "Karol Bagh Retail Market",
+        "zone_type": "commercial",
+        "area_name": "Karol Bagh",
+        "source_type": "synthetic"
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              77.1874,
+              28.6484
+            ],
+            [
+              77.1944,
+              28.6484
+            ],
+            [
+              77.1944,
+              28.6554
+            ],
+            [
+              77.1874,
+              28.6554
+            ],
+            [
+              77.1874,
+              28.6484
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "zone_id": "Z003",
+        "zone_name": "Lajpat Nagar Central Market",
+        "zone_type": "mixed-use",
+        "area_name": "Lajpat Nagar",
+        "source_type": "synthetic"
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              77.2398,
+              28.5642
+            ],
+            [
+              77.2468,
+              28.5642
+            ],
+            [
+              77.2468,
+              28.5712
+            ],
+            [
+              77.2398,
+              28.5712
+            ],
+            [
+              77.2398,
+              28.5642
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "zone_id": "Z004",
+        "zone_name": "Janpath Mixed Corridor",
+        "zone_type": "mixed-use",
+        "area_name": "Janpath",
+        "source_type": "synthetic"
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              77.215,
+              28.622
+            ],
+            [
+              77.223,
+              28.622
+            ],
+            [
+              77.223,
+              28.627
+            ],
+            [
+              77.215,
+              28.627
+            ],
+            [
+              77.215,
+              28.622
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "zone_id": "Z005",
+        "zone_name": "Rajendra Nagar Residential",
+        "zone_type": "residential",
+        "area_name": "Rajendra Nagar",
+        "source_type": "synthetic"
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              77.181,
+              28.6405
+            ],
+            [
+              77.188,
+              28.6405
+            ],
+            [
+              77.188,
+              28.6465
+            ],
+            [
+              77.181,
+              28.6465
+            ],
+            [
+              77.181,
+              28.6405
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "zone_id": "Z006",
+        "zone_name": "Defence Colony Residential",
+        "zone_type": "residential",
+        "area_name": "Defence Colony",
+        "source_type": "synthetic"
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              77.23,
+              28.5705
+            ],
+            [
+              77.237,
+              28.5705
+            ],
+            [
+              77.237,
+              28.5765
+            ],
+            [
+              77.23,
+              28.5765
+            ],
+            [
+              77.23,
+              28.5705
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "zone_id": "Z007",
+        "zone_name": "Okhla Industrial Phase I",
+        "zone_type": "industrial",
+        "area_name": "Okhla",
+        "source_type": "synthetic"
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              77.273,
+              28.5235
+            ],
+            [
+              77.282,
+              28.5235
+            ],
+            [
+              77.282,
+              28.5315
+            ],
+            [
+              77.273,
+              28.5315
+            ],
+            [
+              77.273,
+              28.5235
+            ]
+          ]
+        ]
+      }
+    },
+    {
+      "type": "Feature",
+      "properties": {
+        "zone_id": "Z008",
+        "zone_name": "Naraina Industrial Area",
+        "zone_type": "industrial",
+        "area_name": "Naraina",
+        "source_type": "synthetic"
+      },
+      "geometry": {
+        "type": "Polygon",
+        "coordinates": [
+          [
+            [
+              77.137,
+              28.6245
+            ],
+            [
+              77.145,
+              28.6245
+            ],
+            [
+              77.145,
+              28.6315
+            ],
+            [
+              77.137,
+              28.6315
+            ],
+            [
+              77.137,
+              28.6245
+            ]
+          ]
+        ]
+      }
+    }
+  ]
+}

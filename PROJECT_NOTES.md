@@ -24,3 +24,4 @@ Keep these rules visible across all code, documentation, charts, and dashboard v
 
 5. **Simplicity First:**
    - Build the core workflow with Python, Pandas, GeoPandas, Shapely, Streamlit, and Plotly before introducing PostGIS, FastAPI, React, PySpark, or Snowflake.
+
