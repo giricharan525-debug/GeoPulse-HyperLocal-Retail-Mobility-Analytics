@@ -1,0 +1,123 @@
+"""Tests for Day 9 CRS/geometry validation and Day 10 point-in-polygon spatial join."""
+
+from __future__ import annotations
+
+import geopandas as gpd
+import pytest
+from shapely.geometry import Point, Polygon
+
+from geopulse.config import CRS_GEOGRAPHIC, CRS_PROJECTED
+from geopulse.spatial.spatial_join import assign_points_to_zones
+from geopulse.spatial.zone_detection import (
+    compute_zone_areas_km2,
+    ensure_crs,
+    filter_zones_by_type,
+    inspect_and_fix_geometries,
+)
+
+
+def _sample_two_adjacent_zones() -> gpd.GeoDataFrame:
+    z1 = Polygon([(77.20, 28.60), (77.21, 28.60), (77.21, 28.61), (77.20, 28.61), (77.20, 28.60)])
+    z2 = Polygon([(77.21, 28.60), (77.22, 28.60), (77.22, 28.61), (77.21, 28.61), (77.21, 28.60)])
+    return gpd.GeoDataFrame(
+        {
+            "zone_id": ["Z1", "Z2"],
+            "zone_name": ["Zone One", "Zone Two"],
+            "zone_type": ["commercial", "residential"],
+        },
+        geometry=[z1, z2],
+        crs=CRS_GEOGRAPHIC,
+    )
+
+
+def test_spatial_join_inside_outside_and_boundary_cases() -> None:
+    zones = _sample_two_adjacent_zones()
+    points = gpd.GeoDataFrame(
+        {
+            "point_id": ["P_IN", "P_OUT", "P_BOUNDARY"],
+            "timestamp": ["2025-01-01 10:00:00"] * 3,
+        },
+        geometry=[
+            Point(77.205, 28.605),  # strictly inside Z1
+            Point(77.250, 28.650),  # outside all zones
+            Point(77.210, 28.605),  # exact shared boundary between Z1 and Z2
+        ],
+        crs=CRS_GEOGRAPHIC,
+    )
+
+    res_intersects = assign_points_to_zones(points, zones, predicate="intersects")
+    assert res_intersects.summary["total_points"] == 3
+    assert res_intersects.summary["matched_points"] == 2
+    assert res_intersects.summary["unmatched_points"] == 1
+    assert res_intersects.summary["boundary_ties_deduplicated"] == 1
+
+    by_id = res_intersects.all_points.set_index("point_id")
+    assert by_id.loc["P_IN", "zone_id"] == "Z1"
+    assert by_id.loc["P_BOUNDARY", "zone_id"] == "Z1"
+    assert by_id.loc["P_OUT", "zone_id"] != by_id.loc["P_OUT", "zone_id"]  # NaN
+
+    # With strict interior predicate 'within', boundary point is unmatched
+    res_within = assign_points_to_zones(points, zones, predicate="within")
+    assert res_within.summary["matched_points"] == 1
+    assert res_within.summary["unmatched_points"] == 2
+
+
+def test_spatial_join_rejects_invalid_predicate_and_handles_empty_inputs() -> None:
+    zones = _sample_two_adjacent_zones()
+    empty_pts = gpd.GeoDataFrame({"point_id": []}, geometry=[], crs=CRS_GEOGRAPHIC)
+
+    res = assign_points_to_zones(empty_pts, zones)
+    assert res.summary["total_points"] == 0
+    assert res.matched_points.empty
+
+    with pytest.raises(ValueError, match="Unsupported spatial predicate"):
+        assign_points_to_zones(empty_pts, zones, predicate="touches")
+
+
+def test_geometry_inspection_repairs_invalid_polygon_and_computes_area() -> None:
+    bowtie = Polygon([(77.20, 28.60), (77.21, 28.61), (77.21, 28.60), (77.20, 28.61), (77.20, 28.60)])
+    gdf = gpd.GeoDataFrame(
+        {"zone_id": ["Z_BAD"], "zone_type": ["commercial"]},
+        geometry=[bowtie],
+        crs=CRS_GEOGRAPHIC,
+    )
+    repaired_gdf, qa = inspect_and_fix_geometries(gdf, repair=True)
+    assert qa["invalid_before"] == 1
+    assert qa["repaired"] == 1
+    assert qa["remaining_invalid"] == 0
+    assert repaired_gdf.geometry.is_valid.all()
+
+    with_area = compute_zone_areas_km2(_sample_two_adjacent_zones(), projected_crs=CRS_PROJECTED)
+    assert (with_area["area_km2"] > 0).all()
+
+
+def test_filter_zones_by_type_and_ensure_crs() -> None:
+    zones = _sample_two_adjacent_zones()
+    no_crs = gpd.GeoDataFrame(zones.drop(columns="geometry"), geometry=zones.geometry, crs=None)
+    fixed = ensure_crs(no_crs, CRS_GEOGRAPHIC)
+    assert fixed.crs.to_string() == CRS_GEOGRAPHIC
+
+    comm = filter_zones_by_type(zones, ["Commercial"])
+    assert len(comm) == 1
+    assert comm.iloc[0]["zone_id"] == "Z1"
+    assert len(filter_zones_by_type(zones, None)) == 2
+
+
+def test_spatial_join_deduplicates_by_row_preserving_duplicate_point_ids() -> None:
+    zones = _sample_two_adjacent_zones()
+    points = gpd.GeoDataFrame(
+        {
+            "point_id": ["DUP_ID", "DUP_ID"],
+            "timestamp": ["2025-01-01 10:00:00", "2025-01-01 11:00:00"],
+        },
+        geometry=[
+            Point(77.210, 28.605),  # boundary tie between Z1 and Z2
+            Point(77.215, 28.605),  # strictly inside Z2
+        ],
+        crs=CRS_GEOGRAPHIC,
+    )
+    res = assign_points_to_zones(points, zones, predicate="intersects")
+    assert res.summary["total_points"] == 2
+    assert res.summary["matched_points"] == 2
+    assert res.summary["boundary_ties_deduplicated"] == 1
+    assert list(res.all_points["zone_id"]) == ["Z1", "Z2"]

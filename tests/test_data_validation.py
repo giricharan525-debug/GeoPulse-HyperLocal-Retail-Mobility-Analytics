@@ -115,3 +115,41 @@ def test_validate_stores_and_candidates_catch_missing_and_bad_rent() -> None:
     res_cands = validate_candidate_sites(bad_cands)
     assert not res_cands.passed
     assert res_cands.checks["invalid_rent_values"] == 1
+
+
+def test_validate_zones_allows_touching_borders_but_flags_interior_overlaps() -> None:
+    touching_zones = gpd.GeoDataFrame(
+        {
+            "zone_id": ["Z1", "Z2", "Z3"],
+            "zone_name": ["Zone 1", "Zone 2", "Zone 3"],
+            "zone_type": ["commercial", "mixed-use", "residential"],
+        },
+        geometry=[
+            Polygon([(0, 0), (1, 0), (1, 1), (0, 1), (0, 0)]),
+            Polygon([(1, 0), (2, 0), (2, 1), (1, 1), (1, 0)]),  # shares border x=1 with Z1
+            Polygon([(3, 0), (4, 0), (4, 1), (3, 1), (3, 0)]),
+        ],
+        crs=CRS_GEOGRAPHIC,
+    )
+    touching_res = validate_zones(touching_zones)
+    assert touching_res.passed
+    assert touching_res.checks["overlapping_zone_pairs"] == 0
+    assert not touching_res.warnings
+
+    overlapping_zones = gpd.GeoDataFrame(
+        {
+            "zone_id": ["Z1", "Z2", "Z3"],
+            "zone_name": ["Zone 1", "Zone 2", "Zone 3"],
+            "zone_type": ["commercial", "mixed-use", "residential"],
+        },
+        geometry=[
+            Polygon([(0, 0), (2, 0), (2, 2), (0, 2), (0, 0)]),
+            Polygon([(1, 1), (3, 1), (3, 3), (1, 3), (1, 1)]),  # interior overlap with Z1
+            Polygon([(4, 0), (5, 0), (5, 1), (4, 1), (4, 0)]),
+        ],
+        crs=CRS_GEOGRAPHIC,
+    )
+    overlap_res = validate_zones(overlapping_zones)
+    assert overlap_res.passed
+    assert overlap_res.checks["overlapping_zone_pairs"] == 1
+    assert any("overlapping" in w.lower() for w in overlap_res.warnings)

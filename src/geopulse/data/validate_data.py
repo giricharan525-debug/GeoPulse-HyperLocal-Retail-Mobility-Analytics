@@ -97,6 +97,17 @@ def _validate_point_table(
     )
 
 
+def _has_interior_overlap(geom_a, geom_b) -> bool:
+    """Return True when two valid geometries overlap in interior area (touching borders allowed)."""
+    if geom_a is None or geom_b is None:
+        return False
+    if geom_a.is_empty or geom_b.is_empty or not geom_a.is_valid or not geom_b.is_valid:
+        return False
+    if not geom_a.intersects(geom_b) or geom_a.touches(geom_b):
+        return False
+    return geom_a.intersection(geom_b).area > 0
+
+
 def validate_zones(zones_gdf: gpd.GeoDataFrame) -> ValidationResult:
     """Validate zone polygons, required attributes, CRS, and overlaps."""
     required = ["zone_id", "zone_name", "zone_type", "geometry"]
@@ -125,7 +136,7 @@ def validate_zones(zones_gdf: gpd.GeoDataFrame) -> ValidationResult:
         1
         for i in range(len(geoms))
         for j in range(i + 1, len(geoms))
-        if geoms[i] is not None and geoms[j] is not None and geoms[i].intersects(geoms[j])
+        if _has_interior_overlap(geoms[i], geoms[j])
     )
 
     crs_str = str(zones_gdf.crs) if zones_gdf.crs is not None else "None"

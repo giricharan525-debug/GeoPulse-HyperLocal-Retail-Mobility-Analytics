@@ -51,7 +51,7 @@ GeoPulse v1.0 is complete when a reviewer can clone the repository, install `req
 - [x] Demo geography (`Delhi`) and CRS (`EPSG:4326` / `EPSG:32643`) locked
 - [x] Core v1.0 scope frozen (zones + footfall + candidate scoring + overlap proxy + dashboard)
 - [x] Safe sample datasets finalized and validated (Week 1, Days 4–7)
-- [ ] Spatial join, hourly aggregation, and unit tests passing (Week 2, Days 8–14)
+- [x] Spatial join, hourly aggregation, and unit tests passing (Week 2, Days 8–14)
 - [ ] Interactive Streamlit map, filters, and KPIs working (Week 3, Days 15–21)
 - [ ] Suitability scoring, overlap indicator, E2E tests, and `v1.0.0` release complete (Week 4, Days 22–30)
 
