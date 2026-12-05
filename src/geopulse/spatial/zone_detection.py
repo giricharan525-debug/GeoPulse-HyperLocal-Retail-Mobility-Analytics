@@ -5,12 +5,31 @@ from __future__ import annotations
 from typing import Iterable
 
 import geopandas as gpd
+import pandas as pd
 from shapely import make_valid
 
 from geopulse.config import CRS_GEOGRAPHIC, CRS_PROJECTED
 from geopulse.utils.logging_config import get_logger
 
 logger = get_logger(__name__)
+
+ZONE_TYPE_COLORS: dict[str, str] = {
+    "commercial": "#2563eb",
+    "mixed-use": "#7c3aed",
+    "residential": "#16a34a",
+    "industrial": "#ea580c",
+}
+DEFAULT_ZONE_COLOR = "#64748b"
+
+
+def get_zone_color(zone_type: object) -> str:
+    """Return consistent hex color for a zone_type with fallback for unknown values."""
+    if zone_type is None or pd.isna(zone_type):
+        return DEFAULT_ZONE_COLOR
+    normalized = str(zone_type).strip().lower()
+    if not normalized:
+        return DEFAULT_ZONE_COLOR
+    return ZONE_TYPE_COLORS.get(normalized, DEFAULT_ZONE_COLOR)
 
 
 def ensure_crs(
@@ -88,3 +107,87 @@ def filter_zones_by_type(
         return zones_gdf.copy()
     mask = zones_gdf["zone_type"].astype(str).str.strip().str.lower().isin(normalized)
     return zones_gdf.loc[mask].copy()
+
+
+def prepare_zone_map_data(
+    zones_gdf: gpd.GeoDataFrame,
+    zone_summary_df: pd.DataFrame | None = None,
+) -> gpd.GeoDataFrame:
+    """Prepare validated EPSG:4326 zone polygons with colors, areas, and summary metrics."""
+    expected_cols = [
+        "zone_id",
+        "zone_name",
+        "zone_type",
+        "area_km2",
+        "zone_color",
+        "total_observations",
+        "active_days",
+        "avg_daily_observations",
+        "avg_hourly_observations",
+        "peak_hour_label",
+        "observations_per_km2",
+        "geometry",
+    ]
+    if zones_gdf.empty:
+        return gpd.GeoDataFrame(columns=expected_cols, geometry="geometry", crs=CRS_GEOGRAPHIC)
+
+    clean = ensure_crs(zones_gdf, CRS_GEOGRAPHIC)
+    clean, _ = inspect_and_fix_geometries(clean, repair=True)
+    clean = clean.loc[~(clean.geometry.isna() | clean.geometry.is_empty)].copy()
+    if clean.empty:
+        return gpd.GeoDataFrame(columns=expected_cols, geometry="geometry", crs=CRS_GEOGRAPHIC)
+
+    clean = compute_zone_areas_km2(clean, projected_crs=CRS_PROJECTED)
+    clean["zone_type"] = (
+        clean["zone_type"]
+        .fillna("unknown")
+        .astype(str)
+        .str.strip()
+        .replace("", "unknown")
+        .str.lower()
+    )
+    clean["zone_color"] = clean["zone_type"].map(get_zone_color)
+
+    if zone_summary_df is not None and not zone_summary_df.empty and "zone_id" in zone_summary_df.columns:
+        metric_cols = [
+            col
+            for col in (
+                "zone_id",
+                "total_observations",
+                "active_days",
+                "avg_daily_observations",
+                "avg_hourly_observations",
+                "peak_hour",
+                "observations_per_km2",
+            )
+            if col in zone_summary_df.columns
+        ]
+        clean = clean.merge(zone_summary_df[metric_cols], on="zone_id", how="left")
+
+    defaults: dict[str, int | float] = {
+        "total_observations": 0,
+        "active_days": 0,
+        "avg_daily_observations": 0.0,
+        "avg_hourly_observations": 0.0,
+        "observations_per_km2": 0.0,
+    }
+    for col_name, default_val in defaults.items():
+        if col_name not in clean.columns:
+            clean[col_name] = default_val
+    clean = clean.fillna(defaults)
+
+    clean["total_observations"] = clean["total_observations"].astype(int)
+    clean["active_days"] = clean["active_days"].astype(int)
+    clean["avg_daily_observations"] = clean["avg_daily_observations"].round(2)
+    clean["avg_hourly_observations"] = clean["avg_hourly_observations"].round(2)
+    clean["observations_per_km2"] = clean["observations_per_km2"].round(1)
+
+    if "peak_hour" in clean.columns:
+        clean["peak_hour_label"] = clean["peak_hour"].apply(
+            lambda h: f"{int(h):02d}:00" if pd.notna(h) else "No traffic"
+        )
+        clean = clean.drop(columns=["peak_hour"])
+    else:
+        clean["peak_hour_label"] = "No traffic"
+
+    return gpd.GeoDataFrame(clean, geometry="geometry", crs=CRS_GEOGRAPHIC)

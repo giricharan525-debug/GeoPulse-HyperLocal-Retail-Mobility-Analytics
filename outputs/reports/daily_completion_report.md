@@ -1,8 +1,8 @@
-# GeoPulse — Daily Completion Report (Days 1–14)
+# GeoPulse — Daily Completion Report (Days 1–16)
 
 > **Project:** GeoPulse — Hyper-Local Retail Mobility Analytics  
 > **Study Area:** Delhi, India (Synthetic Demo Data)  
-> **Status:** Days 1 to 14 Completed (Weeks 1 & 2 Complete — Ready for Week 3 Dashboard)
+> **Status:** Days 1 to 16 Completed (Weeks 1 & 2 Complete + Day 15–16 Interactive Zone Map Live)
 
 ---
 
@@ -24,6 +24,8 @@
 | **Day 12** | Analytics summaries | Done | Calculated daily totals, peak hours, average traffic, observation density, and zone-type shares. | `zone_summary.py`, `pipeline.py` ([Day 12 Report](day_12_analytics_summaries_report.md)) |
 | **Day 13** | Test processing | Done | Added unit and end-to-end tests for interior, exterior, boundary, geometry repair, and hourly aggregation. | `test_spatial_join.py`, `test_footfall.py` ([Day 13 Report](day_13_testing_report.md)) |
 | **Day 14** | Week 2 review | Done | Documented spatial/footfall methodology, built and executed `03_footfall_analysis.ipynb`, and reviewed pipeline. | `docs/methodology.md`, `03_footfall_analysis.ipynb` ([Day 14 Report](day_14_week2_review_report.md)) |
+| **Day 15** | Dashboard skeleton | Done | Built multi-page Streamlit skeleton (`streamlit_app.py`, `1_Zone_Map.py`, `2_Footfall_Analytics.py`, `3_Site_Recommendations.py`) with synthetic notice and safe missing-data handling. | `app/streamlit_app.py`, `app/pages/*`, `test_dashboard_smoke.py` ([Day 15 Report](day_15_dashboard_skeleton_report.md)) |
+| **Day 16** | Interactive zone map | Done | Rendered `EPSG:4326` Delhi zone polygons coloured by `zone_type` using Folium, with hover tooltips, legend, zone details table, and zero-traffic zone handling. | `app/pages/1_Zone_Map.py`, `zone_detection.py`, `ui_shared.py` ([Day 16 Report](day_16_interactive_zone_map_report.md)) |
 
 ---
 

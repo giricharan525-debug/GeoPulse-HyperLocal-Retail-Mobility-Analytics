@@ -57,11 +57,17 @@ geopulse/
 │   └── utils/
 │       └── logging_config.py
 ├── app/
+│   ├── streamlit_app.py
+│   ├── ui_shared.py
 │   └── pages/
+│       ├── 1_Zone_Map.py
+│       ├── 2_Footfall_Analytics.py
+│       └── 3_Site_Recommendations.py
 ├── tests/
 │   ├── test_data_validation.py
 │   ├── test_spatial_join.py
-│   └── test_footfall.py
+│   ├── test_footfall.py
+│   └── test_dashboard_smoke.py
 └── outputs/
     ├── figures/
     └── reports/
@@ -89,6 +95,10 @@ geopulse/
    python -m geopulse.analytics.pipeline
    pytest -v
    ```
+5. Launch the Streamlit dashboard locally:
+   ```powershell
+   streamlit run app/streamlit_app.py
+   ```
 
 ## Project Status
-30-day development plan — **Days 1–14 completed** (Weeks 1 & 2 complete: data foundation, spatial join, hourly footfall analytics, methodology, and `pytest` suite). See [PROJECT_SCOPE.md](PROJECT_SCOPE.md), [PROJECT_NOTES.md](PROJECT_NOTES.md), and [outputs/reports/daily_completion_report.md](outputs/reports/daily_completion_report.md) for details.
+30-day development plan — **Days 1–16 completed** (Weeks 1 & 2 complete + Day 15 Streamlit skeleton + Day 16 Interactive Zone Map). See [PROJECT_SCOPE.md](PROJECT_SCOPE.md), [PROJECT_NOTES.md](PROJECT_NOTES.md), and [outputs/reports/daily_completion_report.md](outputs/reports/daily_completion_report.md) for details.

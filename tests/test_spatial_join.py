@@ -9,10 +9,14 @@ from shapely.geometry import Point, Polygon
 from geopulse.config import CRS_GEOGRAPHIC, CRS_PROJECTED
 from geopulse.spatial.spatial_join import assign_points_to_zones
 from geopulse.spatial.zone_detection import (
+    DEFAULT_ZONE_COLOR,
+    ZONE_TYPE_COLORS,
     compute_zone_areas_km2,
     ensure_crs,
     filter_zones_by_type,
+    get_zone_color,
     inspect_and_fix_geometries,
+    prepare_zone_map_data,
 )
 
 
@@ -121,3 +125,47 @@ def test_spatial_join_deduplicates_by_row_preserving_duplicate_point_ids() -> No
     assert res.summary["matched_points"] == 2
     assert res.summary["boundary_ties_deduplicated"] == 1
     assert list(res.all_points["zone_id"]) == ["Z1", "Z2"]
+
+
+def test_zone_colors_and_prepare_zone_map_data() -> None:
+    import json
+    import pandas as pd
+
+    assert get_zone_color("Commercial ") == ZONE_TYPE_COLORS["commercial"]
+    assert get_zone_color("mixed-use") == ZONE_TYPE_COLORS["mixed-use"]
+    assert get_zone_color(None) == DEFAULT_ZONE_COLOR
+    assert get_zone_color("park") == DEFAULT_ZONE_COLOR
+
+    zones = gpd.GeoDataFrame(
+        {
+            "zone_id": ["Z1", "Z2"],
+            "zone_name": ["Zone 1", "Unlabelled Zone"],
+            "zone_type": ["commercial", None],
+        },
+        geometry=[
+            Polygon([(77.20, 28.60), (77.21, 28.60), (77.21, 28.61), (77.20, 28.61), (77.20, 28.60)]),
+            Polygon([(77.22, 28.60), (77.23, 28.60), (77.23, 28.61), (77.22, 28.61), (77.22, 28.60)]),
+        ],
+        crs=CRS_GEOGRAPHIC,
+    )
+    summary_df = pd.DataFrame(
+        {
+            "zone_id": ["Z1", "Z2"],
+            "total_observations": [150, 0],
+            "active_days": [5, 0],
+            "avg_daily_observations": [30.0, 0.0],
+            "avg_hourly_observations": [12.5, 0.0],
+            "peak_hour": pd.Series([13, pd.NA], dtype="Int64"),
+            "observations_per_km2": [100.0, 0.0],
+        }
+    )
+
+    map_gdf = prepare_zone_map_data(zones, zone_summary_df=summary_df)
+    assert map_gdf.crs.to_string() == CRS_GEOGRAPHIC
+    assert list(map_gdf["zone_type"]) == ["commercial", "unknown"]
+    assert list(map_gdf["zone_color"]) == [ZONE_TYPE_COLORS["commercial"], DEFAULT_ZONE_COLOR]
+    assert list(map_gdf["peak_hour_label"]) == ["13:00", "No traffic"]
+    assert json.loads(map_gdf.to_json())["type"] == "FeatureCollection"
+
+    empty_map = prepare_zone_map_data(zones.iloc[0:0].copy())
+    assert empty_map.empty
