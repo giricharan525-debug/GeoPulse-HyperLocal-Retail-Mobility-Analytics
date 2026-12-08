@@ -15,12 +15,22 @@ if str(APP_DIR) not in sys.path:
     sys.path.insert(0, str(APP_DIR))
 
 from geopulse.spatial.zone_detection import ZONE_TYPE_COLORS, get_zone_color
-from ui_shared import configure_page, load_zone_map_geodata, render_synthetic_banner
+from ui_shared import (
+    configure_page,
+    load_zone_map_geodata,
+    render_card_header,
+    render_kpi_cards,
+    render_page_header,
+    render_synthetic_banner,
+)
 
 configure_page("Zone Map", page_icon="🗺️")
 
-st.title("Interactive Zone Map & Commercial Zone Detection")
-st.caption("Explore Delhi commercial, mixed-use, residential, and industrial zones (`EPSG:4326`).")
+render_page_header(
+    "Interactive Zone Map",
+    "Explore Delhi commercial, mixed-use, residential, and industrial zone polygons in EPSG:4326 with geodesic area and synthetic footfall summaries.",
+    badge_text="Day 16 · Spatial Layer",
+)
 render_synthetic_banner()
 
 zones_map_gdf, load_meta = load_zone_map_geodata()
@@ -31,9 +41,60 @@ if not load_meta["ok"] or zones_map_gdf.empty:
 if load_meta.get("message"):
     st.info(str(load_meta["message"]))
 
+total_zones = int(len(zones_map_gdf))
+active_zones = int((zones_map_gdf["total_observations"] > 0).sum())
+total_obs = int(zones_map_gdf["total_observations"].sum())
+total_area_km2 = float(zones_map_gdf["area_km2"].sum())
+if total_obs > 0:
+    top_row = zones_map_gdf.sort_values(["total_observations", "zone_id"], ascending=[False, True]).iloc[0]
+    top_zone_label = str(top_row["zone_name"])
+    top_zone_pill = f"{int(top_row['total_observations']):,} pings"
+else:
+    top_zone_label = "No traffic"
+    top_zone_pill = "0 pings"
+
+render_kpi_cards(
+    [
+        {
+            "label": "Mapped Zones",
+            "value": f"{total_zones}",
+            "pill_text": f"{active_zones} active",
+            "pill_tone": "blue",
+            "caption": f"{total_zones - active_zones} zero-traffic",
+            "dot_color": "#2563EB",
+        },
+        {
+            "label": "Mapped Coverage",
+            "value": f"{total_area_km2:.1f} km²",
+            "pill_text": "EPSG:32643",
+            "pill_tone": "teal",
+            "caption": "UTM zone 43N",
+            "dot_color": "#14B8A6",
+        },
+        {
+            "label": "Zone-Matched Pings",
+            "value": f"{total_obs:,}",
+            "pill_text": "Simulated",
+            "pill_tone": "amber",
+            "caption": "within polygons",
+            "dot_color": "#D97706",
+        },
+        {
+            "label": "Top Demand Zone",
+            "value": top_zone_label,
+            "pill_text": top_zone_pill,
+            "pill_tone": "green" if total_obs > 0 else "gray",
+            "caption": "",
+            "dot_color": "#16A34A",
+        },
+    ]
+)
+
+st.markdown("<div style='height:14px;'></div>", unsafe_allow_html=True)
+
 
 def _build_zone_folium_map(gdf) -> folium.Map:
-    """Create a CartoDB Positron Folium map with color-coded zone polygons and tooltips."""
+    """Create an OpenStreetMap Folium map with color-coded zone polygons and tooltips."""
     minx, miny, maxx, maxy = gdf.total_bounds
     center_lat = (miny + maxy) / 2.0
     center_lon = (minx + maxx) / 2.0
@@ -114,12 +175,12 @@ def _build_zone_folium_map(gdf) -> folium.Map:
             "fillColor": feat["properties"].get("zone_color", get_zone_color(None)),
             "color": "#1e293b",
             "weight": 2,
-            "fillOpacity": 0.45,
+            "fillOpacity": 0.48,
         },
         highlight_function=lambda feat: {
             "weight": 3,
             "color": "#0f172a",
-            "fillOpacity": 0.72,
+            "fillOpacity": 0.74,
         },
         tooltip=tooltip,
         popup=popup,
@@ -130,66 +191,102 @@ def _build_zone_folium_map(gdf) -> folium.Map:
     return fmap
 
 
-map_col, legend_col = st.columns([3, 1], gap="large")
+map_col, legend_col = st.columns([2.35, 1.0], gap="large")
 
 with map_col:
-    st.subheader("Delhi Zone Polygons")
-    zone_map = _build_zone_folium_map(zones_map_gdf)
-    st_folium(zone_map, use_container_width=True, height=520, returned_objects=[])
+    with st.container(border=True):
+        render_card_header(
+            "Delhi Zone Polygons",
+            "Hover any polygon for summary stats or click to inspect full zone metrics",
+            pill_text="EPSG:4326",
+            pill_tone="blue",
+        )
+        zone_map = _build_zone_folium_map(zones_map_gdf)
+        st_folium(zone_map, use_container_width=True, height=520, returned_objects=[])
 
 with legend_col:
-    st.subheader("Zone Type Legend")
-    counts_by_type = zones_map_gdf["zone_type"].value_counts().to_dict()
-    ordered_types = list(ZONE_TYPE_COLORS.keys()) + sorted(
-        zt for zt in counts_by_type if zt not in ZONE_TYPE_COLORS
-    )
-    for zt in ordered_types:
-        count = counts_by_type.get(zt, 0)
-        if zt not in ZONE_TYPE_COLORS and count == 0:
-            continue
-        color = get_zone_color(zt)
-        label = html.escape(zt.title())
-        st.markdown(
-            f"<div style='display:flex;align-items:center;gap:10px;margin-bottom:8px;'>"
-            f"<span style='display:inline-block;width:16px;height:16px;border-radius:3px;"
-            f"background:{color};border:1px solid #1e293b;'></span>"
-            f"<span><strong>{label}</strong> ({count} zones)</span></div>",
-            unsafe_allow_html=True,
+    with st.container(border=True):
+        render_card_header(
+            "Zone Type Legend",
+            "Zoning classes and mapped GPS ping share",
+            pill_text="4 Classes",
+            pill_tone="teal",
+        )
+        counts_by_type = zones_map_gdf["zone_type"].value_counts().to_dict()
+        obs_by_type = zones_map_gdf.groupby("zone_type")["total_observations"].sum().to_dict()
+        ordered_types = list(ZONE_TYPE_COLORS.keys()) + sorted(
+            zt for zt in counts_by_type if zt not in ZONE_TYPE_COLORS
         )
 
-    st.divider()
-    st.markdown("**Map Tips**")
-    st.caption(
-        "Hover over any polygon for a quick summary, or click a polygon to view full "
-        "area and synthetic observation metrics. Zone filters and store overlays arrive in Days 17–20."
-    )
+        legend_rows: list[str] = []
+        for zt in ordered_types:
+            count = int(counts_by_type.get(zt, 0))
+            if zt not in ZONE_TYPE_COLORS and count == 0:
+                continue
+            pings = int(obs_by_type.get(zt, 0))
+            color = html.escape(get_zone_color(zt))
+            label = html.escape(zt.title())
+            legend_rows.append(
+                f"""
+                <div style="display:flex;align-items:center;justify-content:space-between;
+                            padding:9px 10px;border:1px solid #E2E8F0;border-radius:10px;
+                            margin-bottom:8px;background:#F8FAFC;">
+                  <div style="display:flex;align-items:center;gap:10px;">
+                    <span style="width:14px;height:14px;border-radius:4px;background:{color};
+                                 border:1px solid #1E293B;display:inline-block;flex-shrink:0;"></span>
+                    <div>
+                      <div style="font-size:13px;font-weight:700;color:#1E293B;">{label}</div>
+                      <div style="font-size:11px;color:#64748B;">{count} zone{"s" if count != 1 else ""}</div>
+                    </div>
+                  </div>
+                  <span class="gp-pill gp-pill-{"blue" if pings > 0 else "gray"}">{pings:,} pings</span>
+                </div>
+                """
+            )
+        st.markdown("".join(legend_rows), unsafe_allow_html=True)
 
-st.subheader("Zone Details Table")
-display_cols = [
-    "zone_id",
-    "zone_name",
-    "zone_type",
-    "area_km2",
-    "total_observations",
-    "avg_daily_observations",
-    "peak_hour_label",
-    "observations_per_km2",
-]
-available_display_cols = [c for c in display_cols if c in zones_map_gdf.columns]
-details_df = (
-    zones_map_gdf[available_display_cols]
-    .sort_values(["total_observations", "zone_id"], ascending=[False, True])
-    .rename(
-        columns={
-            "zone_id": "Zone ID",
-            "zone_name": "Zone Name",
-            "zone_type": "Zone Type",
-            "area_km2": "Area (km²)",
-            "total_observations": "Total Observations",
-            "avg_daily_observations": "Avg Daily Observations",
-            "peak_hour_label": "Peak Hour",
-            "observations_per_km2": "Observations / km²",
-        }
+    with st.container(border=True):
+        render_card_header("Map Interaction Guide", "Built with OpenStreetMap (no API key)")
+        st.caption(
+            "• Hover over any Delhi zone polygon to preview its type, area, and synthetic ping count.\n\n"
+            "• Click a polygon to open its detailed popup card.\n\n"
+            "• Interactive zone filters, store overlays, and candidate buffers arrive in Days 17–20."
+        )
+
+st.markdown("<div style='height:8px;'></div>", unsafe_allow_html=True)
+
+with st.container(border=True):
+    render_card_header(
+        "Zone Details Table",
+        "All validated zone polygons sorted by observation volume (zero-traffic zones preserved)",
+        pill_text=f"{total_zones} Zones",
+        pill_tone="gray",
     )
-)
-st.dataframe(details_df, use_container_width=True, hide_index=True)
+    display_cols = [
+        "zone_id",
+        "zone_name",
+        "zone_type",
+        "area_km2",
+        "total_observations",
+        "avg_daily_observations",
+        "peak_hour_label",
+        "observations_per_km2",
+    ]
+    available_display_cols = [c for c in display_cols if c in zones_map_gdf.columns]
+    details_df = (
+        zones_map_gdf[available_display_cols]
+        .sort_values(["total_observations", "zone_id"], ascending=[False, True])
+        .rename(
+            columns={
+                "zone_id": "Zone ID",
+                "zone_name": "Zone Name",
+                "zone_type": "Zone Type",
+                "area_km2": "Area (km²)",
+                "total_observations": "Total Observations",
+                "avg_daily_observations": "Avg Daily Observations",
+                "peak_hour_label": "Peak Hour",
+                "observations_per_km2": "Observations / km²",
+            }
+        )
+    )
+    st.dataframe(details_df, use_container_width=True, hide_index=True)

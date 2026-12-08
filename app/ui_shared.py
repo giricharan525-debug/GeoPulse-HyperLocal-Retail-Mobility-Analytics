@@ -1,11 +1,14 @@
-"""Shared Streamlit layout, data-notice, and safe loading helpers for GeoPulse."""
+"""Shared Streamlit SaaS UI/UX theme, layout components, and cached GeoPulse loaders."""
 
 from __future__ import annotations
 
+import html
 import sys
 from pathlib import Path
+from typing import Any
 
 import geopandas as gpd
+import pandas as pd
 import streamlit as st
 
 APP_DIR = Path(__file__).resolve().parent
@@ -15,7 +18,12 @@ if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
 from geopulse.analytics.footfall import aggregate_hourly_footfall
-from geopulse.analytics.zone_summary import summarize_zones
+from geopulse.analytics.zone_summary import (
+    compute_hourly_profile,
+    summarize_by_zone_type,
+    summarize_daily_footfall,
+    summarize_zones,
+)
 from geopulse.config import CRS_GEOGRAPHIC, CRS_PROJECTED, SAMPLE_DATA_DIR, STUDY_AREAS
 from geopulse.data.load_data import (
     load_candidate_sites,
@@ -26,27 +34,473 @@ from geopulse.data.load_data import (
 from geopulse.spatial.spatial_join import assign_points_to_zones
 from geopulse.spatial.zone_detection import prepare_zone_map_data
 
+_GEOPULSE_THEME_CSS = """
+<style>
+:root {
+  --gp-navy: #101828;
+  --gp-navy-2: #1A2233;
+  --gp-blue: #2563EB;
+  --gp-blue-soft: #EFF4FF;
+  --gp-teal: #14B8A6;
+  --gp-teal-soft: #E6FAF7;
+  --gp-bg: #F8FAFC;
+  --gp-card: #FFFFFF;
+  --gp-text: #1E293B;
+  --gp-muted: #64748B;
+  --gp-faint: #94A3B8;
+  --gp-border: #E2E8F0;
+  --gp-green: #16A34A;
+  --gp-green-soft: #ECFDF3;
+  --gp-amber: #D97706;
+  --gp-amber-soft: #FFFBEB;
+  --gp-red: #DC2626;
+  --gp-red-soft: #FEF2F2;
+  --gp-shadow: 0 1px 3px rgba(16, 24, 40, .06), 0 1px 2px rgba(16, 24, 40, .04);
+}
+
+[data-testid="stAppViewContainer"] {
+  background-color: var(--gp-bg);
+  color: var(--gp-text);
+  font-family: "Inter", -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+}
+
+.block-container {
+  padding-top: 1.5rem;
+  padding-bottom: 2.5rem;
+  max-width: 1380px;
+}
+
+/* Dark Navy SaaS Sidebar */
+[data-testid="stSidebar"] {
+  background-color: var(--gp-navy);
+  border-right: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+[data-testid="stSidebar"] * {
+  color: #E7EBF3;
+}
+
+[data-testid="stSidebarNav"] {
+  padding-top: 0.25rem;
+  padding-bottom: 0.5rem;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  margin-bottom: 0.75rem;
+}
+
+[data-testid="stSidebarNavLink"] {
+  border-radius: 8px;
+  margin: 2px 8px;
+  padding: 6px 10px;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+[data-testid="stSidebarNavLink"]:hover {
+  background: rgba(255, 255, 255, 0.07);
+}
+
+[data-testid="stSidebarNavLink"][aria-current="page"] {
+  background: rgba(37, 99, 235, 0.24);
+  border-left: 3px solid #2563EB;
+}
+
+[data-testid="stSidebarNavLink"] span {
+  font-size: 13.5px;
+  font-weight: 500;
+  color: #E7EBF3 !important;
+}
+
+/* Brand Header inside Sidebar */
+.gp-sb-brand {
+  display: flex;
+  align-items: center;
+  gap: 11px;
+  padding: 6px 4px 12px 4px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.08);
+  margin-bottom: 12px;
+}
+.gp-sb-logo {
+  width: 36px;
+  height: 36px;
+  border-radius: 10px;
+  flex: 0 0 36px;
+  background: linear-gradient(135deg, #2563EB 0%, #14B8A6 100%);
+  display: grid;
+  place-items: center;
+  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.35);
+}
+.gp-sb-name {
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: #FFFFFF !important;
+  line-height: 1.15;
+}
+.gp-sb-tag {
+  font-size: 11px;
+  color: #94A3B8 !important;
+  margin-top: 2px;
+}
+.gp-sb-box {
+  background: rgba(255, 255, 255, 0.05);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  border-radius: 10px;
+  padding: 11px 12px;
+  margin-top: 10px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: #CBD5E1 !important;
+}
+.gp-sb-box strong {
+  color: #FFFFFF !important;
+}
+.gp-sb-label {
+  font-size: 10px;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: #64748B !important;
+  margin-bottom: 4px;
+}
+
+/* Headings & Page Header */
+[data-testid="stHeading"] h1 {
+  font-size: 1.55rem !important;
+  font-weight: 700 !important;
+  letter-spacing: -0.02em !important;
+  color: var(--gp-text) !important;
+  margin-bottom: 0.15rem !important;
+  padding-top: 0 !important;
+}
+
+.gp-ph-sub {
+  font-size: 13.5px;
+  color: var(--gp-muted);
+  margin-bottom: 0.75rem;
+  line-height: 1.5;
+}
+
+.gp-ph-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--gp-text);
+  background: var(--gp-card);
+  border: 1px solid var(--gp-border);
+  padding: 6px 12px;
+  border-radius: 999px;
+  box-shadow: 0 1px 2px rgba(16, 24, 40, .05);
+  white-space: nowrap;
+}
+.gp-ph-badge .gp-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--gp-teal);
+  display: inline-block;
+}
+
+/* KPI Cards */
+.gp-kpi {
+  background: var(--gp-card);
+  border: 1px solid var(--gp-border);
+  border-radius: 14px;
+  padding: 15px 17px 14px;
+  box-shadow: var(--gp-shadow);
+  height: 100%;
+}
+.gp-kpi-label {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--gp-muted);
+}
+.gp-kpi-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  display: inline-block;
+  flex-shrink: 0;
+}
+.gp-kpi-val {
+  font-size: 25px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+  color: var(--gp-text);
+  margin-top: 7px;
+  line-height: 1.15;
+  font-variant-numeric: tabular-nums;
+}
+.gp-kpi-foot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+  font-size: 11.5px;
+  color: var(--gp-muted);
+}
+
+/* Pills */
+.gp-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  letter-spacing: 0.01em;
+}
+.gp-pill-blue { background: var(--gp-blue-soft); color: var(--gp-blue); }
+.gp-pill-teal { background: var(--gp-teal-soft); color: #0F766E; }
+.gp-pill-green { background: var(--gp-green-soft); color: var(--gp-green); }
+.gp-pill-amber { background: var(--gp-amber-soft); color: var(--gp-amber); }
+.gp-pill-red { background: var(--gp-red-soft); color: var(--gp-red); }
+.gp-pill-gray { background: #F1F5F9; color: var(--gp-muted); }
+
+/* Section Cards & Insight Feed */
+.gp-card {
+  background: var(--gp-card);
+  border: 1px solid var(--gp-border);
+  border-radius: 14px;
+  box-shadow: var(--gp-shadow);
+  padding: 16px 18px;
+  margin-bottom: 12px;
+}
+.gp-card-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 10px;
+}
+.gp-card-title {
+  font-size: 14.5px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--gp-text);
+}
+.gp-card-sub {
+  font-size: 12px;
+  color: var(--gp-muted);
+  margin-top: 2px;
+}
+
+.gp-ins-item {
+  display: flex;
+  gap: 11px;
+  padding: 10px 2px;
+  border-bottom: 1px solid var(--gp-border);
+}
+.gp-ins-item:last-child {
+  border-bottom: none;
+  padding-bottom: 2px;
+}
+.gp-ins-ic {
+  width: 28px;
+  height: 28px;
+  border-radius: 8px;
+  display: grid;
+  place-items: center;
+  flex: 0 0 28px;
+  font-size: 13px;
+  font-weight: 700;
+}
+.gp-ins-text {
+  font-size: 12.8px;
+  color: var(--gp-text);
+  line-height: 1.45;
+}
+.gp-ins-meta {
+  font-size: 11px;
+  color: var(--gp-faint);
+  margin-top: 2px;
+}
+
+/* Styled Dataframes & Alerts */
+[data-testid="stDataFrame"] {
+  border: 1px solid var(--gp-border);
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--gp-card);
+}
+
+[data-testid="stAlert"] {
+  border-radius: 10px;
+  border: 1px solid var(--gp-border);
+}
+</style>
+"""
+
+_BRAND_SVG = """
+<svg width="20" height="20" viewBox="0 0 24 24" fill="none" xmlns="http://www.w3.org/2000/svg">
+  <path d="M12 21c-4.2-4.6-6.3-7.9-6.3-10.6C5.7 6.8 8.5 4 12 4s6.3 2.8 6.3 6.4C18.3 13.1 16.2 16.4 12 21Z" stroke="#FFFFFF" stroke-width="1.9"/>
+  <path d="M7.8 11.8h2.1l1.1-2.5 1.6 4.2 1.1-1.7h2.5" stroke="#FFFFFF" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+</svg>
+"""
+
+
+def inject_geopulse_theme() -> None:
+    """Inject the GeoPulse SaaS CSS design tokens into the active Streamlit page."""
+    st.markdown(_GEOPULSE_THEME_CSS, unsafe_allow_html=True)
+
 
 def configure_page(page_title: str, page_icon: str = "📍") -> None:
-    """Configure Streamlit page metadata and render shared sidebar context."""
+    """Configure Streamlit page metadata, inject SaaS theme, and render dark sidebar."""
     st.set_page_config(
         page_title=f"{page_title} | GeoPulse",
         page_icon=page_icon,
         layout="wide",
         initial_sidebar_state="expanded",
     )
+    inject_geopulse_theme()
+
     with st.sidebar:
-        st.markdown("### GeoPulse MVP")
-        st.caption("Hyper-Local Retail Mobility Analytics")
-        st.info(
-            "**Synthetic Data Notice:** Demo datasets cover **Delhi** "
-            "(Connaught Place, Karol Bagh, Lajpat Nagar) and are simulated for "
-            "prototyping—not measured pedestrian counts or actual store sales."
-        )
         st.markdown(
-            f"**CRS:** `{CRS_GEOGRAPHIC}` (map) / `{CRS_PROJECTED}` (metric)\n\n"
-            f"**Study Hubs:** {len(STUDY_AREAS)}"
+            f"""
+            <div class="gp-sb-brand">
+              <div class="gp-sb-logo">{_BRAND_SVG}</div>
+              <div>
+                <div class="gp-sb-name">GeoPulse</div>
+                <div class="gp-sb-tag">Retail Mobility Analytics</div>
+              </div>
+            </div>
+            <div class="gp-sb-box">
+              <div class="gp-sb-label">Dataset Scope</div>
+              <strong>Delhi Pilot · Synthetic v1</strong><br/>
+              Connaught Place, Karol Bagh &amp; Lajpat Nagar. Simulated GPS pings—not measured visits or sales.
+            </div>
+            <div class="gp-sb-box">
+              <div class="gp-sb-label">Spatial Reference</div>
+              <strong>Map:</strong> <code>{html.escape(CRS_GEOGRAPHIC)}</code><br/>
+              <strong>Metrics:</strong> <code>{html.escape(CRS_PROJECTED)}</code><br/>
+              <strong>Study Hubs:</strong> {len(STUDY_AREAS)}
+            </div>
+            """,
+            unsafe_allow_html=True,
         )
+
+
+def render_page_header(
+    title: str,
+    subtitle: str,
+    badge_text: str = "Delhi Pilot · Simulated Demo",
+) -> None:
+    """Render standardized SaaS page title, subtitle, and status pill."""
+    title_col, badge_col = st.columns([3.5, 1.3], vertical_alignment="center")
+    with title_col:
+        st.title(title)
+        st.markdown(
+            f'<div class="gp-ph-sub">{html.escape(subtitle)}</div>',
+            unsafe_allow_html=True,
+        )
+    with badge_col:
+        st.markdown(
+            f'<div style="display:flex;justify-content:flex-end;">'
+            f'<span class="gp-ph-badge"><span class="gp-dot"></span>{html.escape(badge_text)}</span>'
+            f"</div>",
+            unsafe_allow_html=True,
+        )
+
+
+def render_kpi_cards(cards: list[dict[str, str]]) -> None:
+    """Render a uniform row of styled SaaS KPI cards."""
+    if not cards:
+        return
+    cols = st.columns(len(cards), gap="medium")
+    for col, card in zip(cols, cards):
+        label = html.escape(str(card.get("label", "")))
+        value = html.escape(str(card.get("value", "")))
+        pill_text = html.escape(str(card.get("pill_text", "")))
+        pill_tone = html.escape(str(card.get("pill_tone", "blue")))
+        caption = html.escape(str(card.get("caption", "")))
+        dot_color = html.escape(str(card.get("dot_color", "#2563EB")))
+
+        pill_html = (
+            f'<span class="gp-pill gp-pill-{pill_tone}">{pill_text}</span>'
+            if pill_text
+            else ""
+        )
+        caption_html = f"<span>{caption}</span>" if caption else ""
+
+        with col:
+            st.markdown(
+                f"""
+                <div class="gp-kpi">
+                  <div class="gp-kpi-label">
+                    <span class="gp-kpi-dot" style="background:{dot_color};"></span>
+                    <span>{label}</span>
+                  </div>
+                  <div class="gp-kpi-val">{value}</div>
+                  <div class="gp-kpi-foot">{pill_html}{caption_html}</div>
+                </div>
+                """,
+                unsafe_allow_html=True,
+            )
+
+
+def render_card_header(
+    title: str,
+    subtitle: str = "",
+    pill_text: str = "",
+    pill_tone: str = "gray",
+) -> None:
+    """Render a clean SaaS section card heading."""
+    t_esc = html.escape(title)
+    s_html = f'<div class="gp-card-sub">{html.escape(subtitle)}</div>' if subtitle else ""
+    p_html = (
+        f'<span class="gp-pill gp-pill-{html.escape(pill_tone)}">{html.escape(pill_text)}</span>'
+        if pill_text
+        else ""
+    )
+    st.markdown(
+        f"""
+        <div class="gp-card-header">
+          <div>
+            <div class="gp-card-title">{t_esc}</div>
+            {s_html}
+          </div>
+          {p_html}
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+def render_insight_list(items: list[dict[str, str]]) -> None:
+    """Render an icon-badged list of computed insights or workspace updates."""
+    rows_html: list[str] = []
+    for item in items:
+        badge = html.escape(str(item.get("badge", "•")))
+        bg = html.escape(str(item.get("bg", "#EFF4FF")))
+        fg = html.escape(str(item.get("fg", "#2563EB")))
+        body = html.escape(str(item.get("text", "")))
+        meta = html.escape(str(item.get("meta", "")))
+        meta_html = f'<div class="gp-ins-meta">{meta}</div>' if meta else ""
+        rows_html.append(
+            f"""
+            <div class="gp-ins-item">
+              <div class="gp-ins-ic" style="background:{bg};color:{fg};">{badge}</div>
+              <div>
+                <div class="gp-ins-text">{body}</div>
+                {meta_html}
+              </div>
+            </div>
+            """
+        )
+    st.markdown(f'<div class="gp-card">{"".join(rows_html)}</div>', unsafe_allow_html=True)
+
+
+def render_synthetic_banner() -> None:
+    """Display an explicit synthetic-data banner at the top of a page."""
+    st.warning(
+        "Simulated Delhi retail & mobility demo data (`data/sample/`). "
+        "Do not interpret observation counts as verified store visits or sales."
+    )
 
 
 @st.cache_data(show_spinner=False)
@@ -73,14 +527,6 @@ def get_dataset_status(data_dir: Path = SAMPLE_DATA_DIR) -> dict[str, dict[str, 
         except Exception as exc:  # pragma: no cover - defensive UI fallback
             status[key] = {"available": False, "rows": 0, "message": f"Error: {exc}"}
     return status
-
-
-def render_synthetic_banner() -> None:
-    """Display an explicit synthetic-data banner at the top of a page."""
-    st.warning(
-        "Simulated Delhi retail & mobility demo data (`data/sample/`). "
-        "Do not interpret observation counts as verified store visits or sales."
-    )
 
 
 @st.cache_data(show_spinner=False)
@@ -120,3 +566,183 @@ def load_zone_map_geodata(data_dir: Path = SAMPLE_DATA_DIR) -> tuple[gpd.GeoData
         return gpd.GeoDataFrame(), {"ok": False, "message": "No valid zone geometries remain after validation."}
 
     return prepared, {"ok": True, "message": mobility_note}
+
+
+@st.cache_data(show_spinner=False)
+def load_overview_analytics(data_dir: Path = SAMPLE_DATA_DIR) -> dict[str, Any]:
+    """Load real Delhi spatial + footfall aggregates for the Overview dashboard."""
+    status = get_dataset_status(data_dir)
+    if not status["zones"]["available"]:
+        return {"ok": False, "message": str(status["zones"]["message"]), "status": status}
+
+    try:
+        zones_gdf = load_zones(data_dir / "zones.geojson", crs=CRS_GEOGRAPHIC)
+    except Exception as exc:
+        return {"ok": False, "message": f"Failed to load zones.geojson: {exc}", "status": status}
+
+    stores_count = int(status["stores"]["rows"]) if status["stores"]["available"] else 0
+    candidate_count = int(status["candidate_sites"]["rows"]) if status["candidate_sites"]["available"] else 0
+
+    if not status["mobility_points"]["available"]:
+        zone_summary_df = summarize_zones(pd.DataFrame(), zones_gdf=zones_gdf)
+        return {
+            "ok": True,
+            "has_mobility": False,
+            "message": str(status["mobility_points"]["message"]),
+            "status": status,
+            "total_pings": 0,
+            "matched_pings": 0,
+            "unmatched_pings": 0,
+            "zone_count": int(len(zones_gdf)),
+            "active_zone_count": 0,
+            "store_count": stores_count,
+            "candidate_count": candidate_count,
+            "avg_daily_pings": 0,
+            "peak_hour_label": "No traffic",
+            "peak_hour_pings": 0,
+            "top_zone_name": "N/A",
+            "top_zone_type": "unknown",
+            "top_zone_pings": 0,
+            "date_window_label": "Unavailable",
+            "daily_df": pd.DataFrame(),
+            "hourly_agg_df": pd.DataFrame(),
+            "hourly_profile_df": pd.DataFrame(),
+            "zone_summary_df": zone_summary_df,
+            "zone_type_df": pd.DataFrame(),
+            "insights": [],
+        }
+
+    mobility_gdf = load_mobility_points(data_dir / "mobility_points.csv", as_gdf=True, crs=CRS_GEOGRAPHIC)
+    join_res = assign_points_to_zones(mobility_gdf, zones_gdf, predicate="intersects")
+    hourly_df = aggregate_hourly_footfall(join_res.matched_points)
+    daily_zone_df = summarize_daily_footfall(hourly_df)
+    hourly_profile_df = compute_hourly_profile(hourly_df)
+    zone_summary_df = summarize_zones(hourly_df, zones_gdf=zones_gdf)
+    zone_type_df = summarize_by_zone_type(hourly_df, zones_gdf=zones_gdf)
+
+    if not daily_zone_df.empty:
+        daily_df = (
+            daily_zone_df.groupby("date", as_index=False)["daily_observations"]
+            .sum()
+            .sort_values("date")
+            .reset_index(drop=True)
+        )
+    else:
+        daily_df = pd.DataFrame(columns=["date", "daily_observations"])
+
+    if not hourly_profile_df.empty:
+        hourly_agg_df = (
+            hourly_profile_df.groupby("hour", as_index=False)["total_observations"]
+            .sum()
+            .sort_values("hour")
+            .reset_index(drop=True)
+        )
+    else:
+        hourly_agg_df = pd.DataFrame(columns=["hour", "total_observations"])
+
+    total_pings = int(join_res.summary.get("total_points", len(mobility_gdf)))
+    matched_pings = int(join_res.summary.get("matched_points", len(join_res.matched_points)))
+    unmatched_pings = int(join_res.summary.get("unmatched_points", len(join_res.unmatched_points)))
+    active_zone_count = int((zone_summary_df["total_observations"] > 0).sum()) if not zone_summary_df.empty else 0
+
+    avg_daily_pings = int(round(daily_df["daily_observations"].mean())) if not daily_df.empty else 0
+
+    if not hourly_agg_df.empty:
+        peak_row = hourly_agg_df.sort_values("total_observations", ascending=False).iloc[0]
+        peak_hour = int(peak_row["hour"])
+        peak_hour_label = f"{peak_hour:02d}:00"
+        peak_hour_pings = int(peak_row["total_observations"])
+    else:
+        peak_hour_label = "No traffic"
+        peak_hour_pings = 0
+
+    if not zone_summary_df.empty and zone_summary_df["total_observations"].max() > 0:
+        top_zone = zone_summary_df.sort_values(["total_observations", "zone_id"], ascending=[False, True]).iloc[0]
+        top_zone_name = str(top_zone["zone_name"])
+        top_zone_type = str(top_zone["zone_type"])
+        top_zone_pings = int(top_zone["total_observations"])
+    else:
+        top_zone_name = "N/A"
+        top_zone_type = "unknown"
+        top_zone_pings = 0
+
+    if not daily_df.empty:
+        min_date = pd.to_datetime(daily_df["date"]).min().strftime("%b %d")
+        max_date = pd.to_datetime(daily_df["date"]).max().strftime("%b %d, %Y")
+        date_window_label = f"{min_date} – {max_date} ({len(daily_df)} days)"
+    else:
+        date_window_label = "No dates"
+
+    match_rate = (matched_pings / total_pings * 100.0) if total_pings else 0.0
+    top_share = (top_zone_pings / matched_pings * 100.0) if matched_pings else 0.0
+    zero_zones = int(len(zones_gdf)) - active_zone_count
+
+    insights = [
+        {
+            "badge": "Z1",
+            "bg": "#EFF4FF",
+            "fg": "#2563EB",
+            "text": (
+                f"{top_zone_name} ({top_zone_type}) leads zone activity with {top_zone_pings:,} "
+                f"synthetic pings ({top_share:.1f}% of matched observations)."
+            ),
+            "meta": "Spatial join · Zone summary",
+        },
+        {
+            "badge": "HR",
+            "bg": "#FFFBEB",
+            "fg": "#D97706",
+            "text": (
+                f"Aggregate hourly demand peaks at {peak_hour_label} with {peak_hour_pings:,} "
+                f"cumulative observations across the {date_window_label} sample window."
+            ),
+            "meta": "Hourly footfall aggregation",
+        },
+        {
+            "badge": "0T",
+            "bg": "#E6FAF7",
+            "fg": "#0F766E",
+            "text": (
+                f"{active_zone_count} of {len(zones_gdf)} polygons recorded GPS traffic while "
+                f"{zero_zones} zero-traffic zones remain preserved for unbiased coverage audits."
+            ),
+            "meta": "summarize_zones() coverage check",
+        },
+        {
+            "badge": "OK",
+            "bg": "#ECFDF3",
+            "fg": "#16A34A",
+            "text": (
+                f"Point-in-polygon matching assigned {match_rate:.1f}% of pings "
+                f"({matched_pings:,}/{total_pings:,}) with {unmatched_pings:,} unmatched points retained."
+            ),
+            "meta": f"CRS {CRS_GEOGRAPHIC} -> {CRS_PROJECTED}",
+        },
+    ]
+
+    return {
+        "ok": True,
+        "has_mobility": True,
+        "message": "",
+        "status": status,
+        "total_pings": total_pings,
+        "matched_pings": matched_pings,
+        "unmatched_pings": unmatched_pings,
+        "zone_count": int(len(zones_gdf)),
+        "active_zone_count": active_zone_count,
+        "store_count": stores_count,
+        "candidate_count": candidate_count,
+        "avg_daily_pings": avg_daily_pings,
+        "peak_hour_label": peak_hour_label,
+        "peak_hour_pings": peak_hour_pings,
+        "top_zone_name": top_zone_name,
+        "top_zone_type": top_zone_type,
+        "top_zone_pings": top_zone_pings,
+        "date_window_label": date_window_label,
+        "daily_df": daily_df,
+        "hourly_agg_df": hourly_agg_df,
+        "hourly_profile_df": hourly_profile_df,
+        "zone_summary_df": zone_summary_df,
+        "zone_type_df": zone_type_df,
+        "insights": insights,
+    }

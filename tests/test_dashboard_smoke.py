@@ -11,7 +11,7 @@ APP_DIR = Path(__file__).resolve().parents[1] / "app"
 if str(APP_DIR) not in sys.path:
     sys.path.insert(0, str(APP_DIR))
 
-from ui_shared import get_dataset_status, load_zone_map_geodata
+from ui_shared import get_dataset_status, load_overview_analytics, load_zone_map_geodata
 
 
 def test_get_dataset_status_handles_missing_and_empty_files(tmp_path: Path) -> None:
@@ -85,3 +85,37 @@ def test_zone_map_page_renders_details_table() -> None:
     assert not at.exception
     assert len(at.dataframe) == 1
     assert len(at.dataframe[0].value) == 8
+
+
+def test_load_overview_analytics_handles_missing_and_partial_files(tmp_path: Path) -> None:
+    import json
+    from shapely.geometry import Polygon, mapping
+
+    missing_dir = tmp_path / "missing_overview"
+    missing_dir.mkdir()
+    get_dataset_status.clear()
+    load_overview_analytics.clear()
+    missing_res = load_overview_analytics(missing_dir)
+    assert not missing_res["ok"]
+
+    zones_only = tmp_path / "zones_only_overview"
+    zones_only.mkdir()
+    poly = Polygon([(77.20, 28.60), (77.21, 28.60), (77.21, 28.61), (77.20, 28.61), (77.20, 28.60)])
+    geojson = {
+        "type": "FeatureCollection",
+        "features": [
+            {
+                "type": "Feature",
+                "properties": {"zone_id": "Z1", "zone_name": "Test Zone", "zone_type": "commercial"},
+                "geometry": mapping(poly),
+            }
+        ],
+    }
+    (zones_only / "zones.geojson").write_text(json.dumps(geojson), encoding="utf-8")
+    get_dataset_status.clear()
+    load_overview_analytics.clear()
+    partial_res = load_overview_analytics(zones_only)
+    assert partial_res["ok"]
+    assert not partial_res["has_mobility"]
+    assert partial_res["zone_count"] == 1
+    assert partial_res["total_pings"] == 0
