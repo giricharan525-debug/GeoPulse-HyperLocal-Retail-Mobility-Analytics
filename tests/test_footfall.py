@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pandas as pd
 
-from geopulse.analytics.footfall import aggregate_hourly_footfall
+from geopulse.analytics.footfall import aggregate_hourly_footfall, filter_hourly_footfall
 from geopulse.analytics.pipeline import run_spatial_footfall_pipeline
 from geopulse.analytics.zone_summary import (
     compute_hourly_profile,
@@ -132,3 +132,41 @@ def test_summarize_zones_preserves_zero_traffic_zones_and_handles_empty_hourly()
     assert len(empty_summary) == 2
     assert (empty_summary["total_observations"] == 0).all()
     assert empty_summary["peak_hour"].isna().all()
+
+
+def test_filter_hourly_footfall_by_zone_type_date_and_hour() -> None:
+    hourly = pd.DataFrame(
+        {
+            "zone_id": ["Z1", "Z1", "Z2", "Z2"],
+            "zone_name": ["Zone 1", "Zone 1", "Zone 2", "Zone 2"],
+            "zone_type": ["commercial", "commercial", "mixed-use", "mixed-use"],
+            "date": ["2025-01-01", "2025-01-02", "2025-01-02", "2025-01-03"],
+            "hour": [9, 14, 14, 20],
+            "observation_count": [10, 25, 15, 30],
+            "unique_device_count": [4, 10, 7, 12],
+        }
+    )
+
+    assert len(filter_hourly_footfall(hourly)) == 4
+    assert filter_hourly_footfall(hourly, zone_types=[]).empty
+
+    res_only = filter_hourly_footfall(hourly, zone_types=["residential"])
+    assert res_only.empty
+    assert list(res_only.columns) == list(hourly.columns)
+
+    comm_jan2 = filter_hourly_footfall(
+        hourly,
+        zone_types=["Commercial"],
+        dates=["2025-01-02"],
+        hour_range=(12, 16),
+    )
+    assert len(comm_jan2) == 1
+    assert int(comm_jan2.iloc[0]["observation_count"]) == 25
+
+    range_filtered = filter_hourly_footfall(
+        hourly,
+        date_range=("2025-01-03", "2025-01-02"),  # handles reversed bounds cleanly
+        hours=[14, 20],
+    )
+    assert int(range_filtered["observation_count"].sum()) == 70
+

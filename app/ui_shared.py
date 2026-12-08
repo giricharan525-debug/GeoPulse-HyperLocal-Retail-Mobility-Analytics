@@ -17,7 +17,10 @@ SRC_DIR = PROJECT_ROOT / "src"
 if str(SRC_DIR) not in sys.path:
     sys.path.insert(0, str(SRC_DIR))
 
-from geopulse.analytics.footfall import aggregate_hourly_footfall
+from geopulse.analytics.footfall import (
+    aggregate_hourly_footfall,
+    filter_hourly_footfall,
+)
 from geopulse.analytics.zone_summary import (
     compute_hourly_profile,
     summarize_by_zone_type,
@@ -32,7 +35,12 @@ from geopulse.data.load_data import (
     load_zones,
 )
 from geopulse.spatial.spatial_join import assign_points_to_zones
-from geopulse.spatial.zone_detection import prepare_zone_map_data
+from geopulse.spatial.zone_detection import (
+    ZONE_TYPE_COLORS,
+    filter_zones_by_type,
+    inspect_and_fix_geometries,
+    prepare_zone_map_data,
+)
 
 _GEOPULSE_THEME_CSS = """
 <style>
@@ -76,8 +84,55 @@ _GEOPULSE_THEME_CSS = """
   border-right: 1px solid rgba(255, 255, 255, 0.08);
 }
 
-[data-testid="stSidebar"] * {
+[data-testid="stSidebar"] label,
+[data-testid="stSidebar"] p,
+[data-testid="stSidebar"] h1,
+[data-testid="stSidebar"] h2,
+[data-testid="stSidebar"] h3,
+[data-testid="stSidebar"] [data-testid="stWidgetLabel"] p {
   color: #E7EBF3;
+}
+
+[data-testid="stSidebar"] [data-baseweb="select"] > div,
+[data-testid="stSidebar"] [data-baseweb="input"] > div {
+  background-color: #1A2233 !important;
+  border-color: rgba(255, 255, 255, 0.18) !important;
+  color: #F8FAFC !important;
+}
+
+[data-testid="stSidebar"] [data-baseweb="select"] span,
+[data-testid="stSidebar"] [data-baseweb="select"] input,
+[data-testid="stSidebar"] [data-baseweb="input"] input {
+  color: #F8FAFC !important;
+}
+
+[data-testid="stSidebar"] [data-baseweb="tag"] {
+  background-color: #2563EB !important;
+  color: #FFFFFF !important;
+}
+
+[data-testid="stSidebar"] [data-baseweb="tag"] span {
+  color: #FFFFFF !important;
+}
+
+[data-testid="stSidebar"] .stButton > button {
+  background-color: rgba(255, 255, 255, 0.08) !important;
+  border: 1px solid rgba(255, 255, 255, 0.18) !important;
+  color: #F8FAFC !important;
+  border-radius: 8px !important;
+  font-weight: 600 !important;
+}
+
+[data-testid="stSidebar"] .stButton > button:hover {
+  background-color: rgba(37, 99, 235, 0.35) !important;
+  border-color: #2563EB !important;
+}
+
+[data-testid="stSidebar"] code {
+  background: rgba(255, 255, 255, 0.1);
+  color: #93C5FD;
+  padding: 1px 5px;
+  border-radius: 4px;
 }
 
 [data-testid="stSidebarNav"] {
@@ -569,8 +624,8 @@ def load_zone_map_geodata(data_dir: Path = SAMPLE_DATA_DIR) -> tuple[gpd.GeoData
 
 
 @st.cache_data(show_spinner=False)
-def load_overview_analytics(data_dir: Path = SAMPLE_DATA_DIR) -> dict[str, Any]:
-    """Load real Delhi spatial + footfall aggregates for the Overview dashboard."""
+def load_base_geospatial_bundle(data_dir: Path = SAMPLE_DATA_DIR) -> dict[str, Any]:
+    """Load and cache cleaned EPSG:4326 zones and hourly footfall aggregates."""
     status = get_dataset_status(data_dir)
     if not status["zones"]["available"]:
         return {"ok": False, "message": str(status["zones"]["message"]), "status": status}
@@ -580,45 +635,113 @@ def load_overview_analytics(data_dir: Path = SAMPLE_DATA_DIR) -> dict[str, Any]:
     except Exception as exc:
         return {"ok": False, "message": f"Failed to load zones.geojson: {exc}", "status": status}
 
+    if zones_gdf.empty:
+        return {"ok": False, "message": "zones.geojson contains no zone polygons.", "status": status}
+
+    clean_zones, _ = inspect_and_fix_geometries(zones_gdf, repair=True)
+    clean_zones = clean_zones.loc[~(clean_zones.geometry.isna() | clean_zones.geometry.is_empty)].copy()
+    if clean_zones.empty:
+        return {"ok": False, "message": "No valid zone geometries remain after validation.", "status": status}
+
+    clean_zones["zone_type"] = (
+        clean_zones["zone_type"]
+        .fillna("unknown")
+        .astype(str)
+        .str.strip()
+        .replace("", "unknown")
+        .str.lower()
+    )
+
+    present_types = set(clean_zones["zone_type"].unique().tolist())
+    available_zone_types = [zt for zt in ZONE_TYPE_COLORS if zt in present_types] + sorted(
+        zt for zt in present_types if zt not in ZONE_TYPE_COLORS
+    )
+
     stores_count = int(status["stores"]["rows"]) if status["stores"]["available"] else 0
     candidate_count = int(status["candidate_sites"]["rows"]) if status["candidate_sites"]["available"] else 0
 
-    if not status["mobility_points"]["available"]:
-        zone_summary_df = summarize_zones(pd.DataFrame(), zones_gdf=zones_gdf)
-        return {
-            "ok": True,
-            "has_mobility": False,
-            "message": str(status["mobility_points"]["message"]),
-            "status": status,
-            "total_pings": 0,
-            "matched_pings": 0,
-            "unmatched_pings": 0,
-            "zone_count": int(len(zones_gdf)),
-            "active_zone_count": 0,
-            "store_count": stores_count,
-            "candidate_count": candidate_count,
-            "avg_daily_pings": 0,
-            "peak_hour_label": "No traffic",
-            "peak_hour_pings": 0,
-            "top_zone_name": "N/A",
-            "top_zone_type": "unknown",
-            "top_zone_pings": 0,
-            "date_window_label": "Unavailable",
-            "daily_df": pd.DataFrame(),
-            "hourly_agg_df": pd.DataFrame(),
-            "hourly_profile_df": pd.DataFrame(),
-            "zone_summary_df": zone_summary_df,
-            "zone_type_df": pd.DataFrame(),
-            "insights": [],
-        }
+    hourly_df = pd.DataFrame()
+    join_summary: dict[str, int] = {"total_points": 0, "matched_points": 0, "unmatched_points": 0}
+    has_mobility = False
+    mobility_note = ""
 
-    mobility_gdf = load_mobility_points(data_dir / "mobility_points.csv", as_gdf=True, crs=CRS_GEOGRAPHIC)
-    join_res = assign_points_to_zones(mobility_gdf, zones_gdf, predicate="intersects")
-    hourly_df = aggregate_hourly_footfall(join_res.matched_points)
-    daily_zone_df = summarize_daily_footfall(hourly_df)
-    hourly_profile_df = compute_hourly_profile(hourly_df)
-    zone_summary_df = summarize_zones(hourly_df, zones_gdf=zones_gdf)
-    zone_type_df = summarize_by_zone_type(hourly_df, zones_gdf=zones_gdf)
+    mobility_path = data_dir / "mobility_points.csv"
+    if not mobility_path.exists():
+        mobility_note = "mobility_points.csv not found; showing zone geometry and zero traffic."
+    else:
+        try:
+            mobility_gdf = load_mobility_points(mobility_path, as_gdf=True, crs=CRS_GEOGRAPHIC)
+            if mobility_gdf.empty:
+                mobility_note = "mobility_points.csv is empty; showing zone geometry and zero traffic."
+            else:
+                join_res = assign_points_to_zones(mobility_gdf, clean_zones, predicate="intersects")
+                hourly_df = aggregate_hourly_footfall(join_res.matched_points)
+                join_summary = {
+                    "total_points": int(join_res.summary.get("total_points", len(mobility_gdf))),
+                    "matched_points": int(join_res.summary.get("matched_points", len(join_res.matched_points))),
+                    "unmatched_points": int(
+                        join_res.summary.get("unmatched_points", len(join_res.unmatched_points))
+                    ),
+                }
+                has_mobility = not hourly_df.empty
+        except Exception as exc:
+            mobility_note = f"Could not load mobility_points.csv ({exc}); showing zone polygons only."
+
+    available_dates = (
+        sorted(hourly_df["date"].astype(str).unique().tolist()) if not hourly_df.empty else []
+    )
+
+    return {
+        "ok": True,
+        "message": mobility_note,
+        "status": status,
+        "zones_gdf": clean_zones,
+        "hourly_df": hourly_df,
+        "join_summary": join_summary,
+        "has_mobility": has_mobility,
+        "store_count": stores_count,
+        "candidate_count": candidate_count,
+        "available_zone_types": available_zone_types,
+        "available_dates": available_dates,
+    }
+
+
+def apply_geopulse_filters(
+    bundle: dict[str, Any],
+    zone_types: list[str] | None = None,
+    dates: list[str] | None = None,
+    date_range: tuple[str, str] | None = None,
+    hours: list[int] | None = None,
+    hour_range: tuple[int, int] | None = None,
+) -> dict[str, Any]:
+    """Apply zone type, date, and hour filters to a cached GeoPulse dataset bundle."""
+    if not bundle.get("ok"):
+        return bundle
+
+    zones_gdf: gpd.GeoDataFrame = bundle["zones_gdf"]
+    hourly_df: pd.DataFrame = bundle["hourly_df"]
+
+    if zone_types is None:
+        filtered_zones_gdf = zones_gdf.copy()
+    elif len(zone_types) == 0:
+        filtered_zones_gdf = zones_gdf.iloc[0:0].copy()
+    else:
+        filtered_zones_gdf = filter_zones_by_type(zones_gdf, zone_types)
+
+    filtered_hourly_df = filter_hourly_footfall(
+        hourly_df,
+        zone_types=zone_types,
+        dates=dates,
+        date_range=date_range,
+        hours=hours,
+        hour_range=hour_range,
+    )
+
+    zone_summary_df = summarize_zones(filtered_hourly_df, zones_gdf=filtered_zones_gdf)
+    zone_map_gdf = prepare_zone_map_data(filtered_zones_gdf, zone_summary_df=zone_summary_df)
+    daily_zone_df = summarize_daily_footfall(filtered_hourly_df)
+    hourly_profile_df = compute_hourly_profile(filtered_hourly_df)
+    zone_type_df = summarize_by_zone_type(filtered_hourly_df, zones_gdf=filtered_zones_gdf)
 
     if not daily_zone_df.empty:
         daily_df = (
@@ -640,15 +763,19 @@ def load_overview_analytics(data_dir: Path = SAMPLE_DATA_DIR) -> dict[str, Any]:
     else:
         hourly_agg_df = pd.DataFrame(columns=["hour", "total_observations"])
 
-    total_pings = int(join_res.summary.get("total_points", len(mobility_gdf)))
-    matched_pings = int(join_res.summary.get("matched_points", len(join_res.matched_points)))
-    unmatched_pings = int(join_res.summary.get("unmatched_points", len(join_res.unmatched_points)))
-    active_zone_count = int((zone_summary_df["total_observations"] > 0).sum()) if not zone_summary_df.empty else 0
+    join_summary = bundle["join_summary"]
+    total_pings = int(join_summary["total_points"])
+    matched_pings = int(filtered_hourly_df["observation_count"].sum()) if not filtered_hourly_df.empty else 0
+    unmatched_pings = int(join_summary["unmatched_points"])
 
+    zone_count = int(len(filtered_zones_gdf))
+    active_zone_count = (
+        int((zone_summary_df["total_observations"] > 0).sum()) if not zone_summary_df.empty else 0
+    )
     avg_daily_pings = int(round(daily_df["daily_observations"].mean())) if not daily_df.empty else 0
 
     if not hourly_agg_df.empty:
-        peak_row = hourly_agg_df.sort_values("total_observations", ascending=False).iloc[0]
+        peak_row = hourly_agg_df.sort_values(["total_observations", "hour"], ascending=[False, True]).iloc[0]
         peak_hour = int(peak_row["hour"])
         peak_hour_label = f"{peak_hour:02d}:00"
         peak_hour_pings = int(peak_row["total_observations"])
@@ -671,67 +798,101 @@ def load_overview_analytics(data_dir: Path = SAMPLE_DATA_DIR) -> dict[str, Any]:
         max_date = pd.to_datetime(daily_df["date"]).max().strftime("%b %d, %Y")
         date_window_label = f"{min_date} – {max_date} ({len(daily_df)} days)"
     else:
-        date_window_label = "No dates"
+        date_window_label = "No traffic dates"
 
-    match_rate = (matched_pings / total_pings * 100.0) if total_pings else 0.0
+    total_matched_unfiltered = int(join_summary["matched_points"])
+    share_of_total = (
+        (matched_pings / total_matched_unfiltered * 100.0) if total_matched_unfiltered else 0.0
+    )
     top_share = (top_zone_pings / matched_pings * 100.0) if matched_pings else 0.0
-    zero_zones = int(len(zones_gdf)) - active_zone_count
+    zero_zones = zone_count - active_zone_count
 
-    insights = [
-        {
-            "badge": "Z1",
-            "bg": "#EFF4FF",
-            "fg": "#2563EB",
-            "text": (
-                f"{top_zone_name} ({top_zone_type}) leads zone activity with {top_zone_pings:,} "
-                f"synthetic pings ({top_share:.1f}% of matched observations)."
-            ),
-            "meta": "Spatial join · Zone summary",
-        },
-        {
-            "badge": "HR",
-            "bg": "#FFFBEB",
-            "fg": "#D97706",
-            "text": (
-                f"Aggregate hourly demand peaks at {peak_hour_label} with {peak_hour_pings:,} "
-                f"cumulative observations across the {date_window_label} sample window."
-            ),
-            "meta": "Hourly footfall aggregation",
-        },
-        {
-            "badge": "0T",
-            "bg": "#E6FAF7",
-            "fg": "#0F766E",
-            "text": (
-                f"{active_zone_count} of {len(zones_gdf)} polygons recorded GPS traffic while "
-                f"{zero_zones} zero-traffic zones remain preserved for unbiased coverage audits."
-            ),
-            "meta": "summarize_zones() coverage check",
-        },
-        {
-            "badge": "OK",
-            "bg": "#ECFDF3",
-            "fg": "#16A34A",
-            "text": (
-                f"Point-in-polygon matching assigned {match_rate:.1f}% of pings "
-                f"({matched_pings:,}/{total_pings:,}) with {unmatched_pings:,} unmatched points retained."
-            ),
-            "meta": f"CRS {CRS_GEOGRAPHIC} -> {CRS_PROJECTED}",
-        },
-    ]
+    insights: list[dict[str, str]] = []
+    if zone_count == 0:
+        insights.append(
+            {
+                "badge": "0Z",
+                "bg": "#FFFBEB",
+                "fg": "#D97706",
+                "text": "No zone polygons match the active Zone Type filter. Select one or more zone types or reset filters.",
+                "meta": "Zone filter",
+            }
+        )
+    elif matched_pings == 0:
+        insights.append(
+            {
+                "badge": "0T",
+                "bg": "#E6FAF7",
+                "fg": "#0F766E",
+                "text": (
+                    f"{zone_count} matching zone(s) recorded 0 synthetic GPS pings in the selected "
+                    f"date/hour slice and remain preserved with zero traffic."
+                ),
+                "meta": "Zero-traffic preservation",
+            }
+        )
+    else:
+        insights = [
+            {
+                "badge": "Z1",
+                "bg": "#EFF4FF",
+                "fg": "#2563EB",
+                "text": (
+                    f"{top_zone_name} ({top_zone_type}) leads the filtered slice with {top_zone_pings:,} "
+                    f"synthetic pings ({top_share:.1f}% of selected traffic)."
+                ),
+                "meta": "Spatial join · Zone summary",
+            },
+            {
+                "badge": "HR",
+                "bg": "#FFFBEB",
+                "fg": "#D97706",
+                "text": (
+                    f"Filtered hourly demand peaks at {peak_hour_label} with {peak_hour_pings:,} "
+                    f"observations across {date_window_label}."
+                ),
+                "meta": "Hourly footfall aggregation",
+            },
+            {
+                "badge": "0T",
+                "bg": "#E6FAF7",
+                "fg": "#0F766E",
+                "text": (
+                    f"{active_zone_count} of {zone_count} selected polygons recorded traffic while "
+                    f"{zero_zones} zero-traffic zones remain preserved."
+                ),
+                "meta": "summarize_zones() coverage check",
+            },
+            {
+                "badge": "OK",
+                "bg": "#ECFDF3",
+                "fg": "#16A34A",
+                "text": (
+                    f"Filtered selection represents {share_of_total:.1f}% of all matched pings "
+                    f"({matched_pings:,}/{total_matched_unfiltered:,}); {unmatched_pings:,} raw unmatched pings excluded from zones."
+                ),
+                "meta": f"CRS {CRS_GEOGRAPHIC} -> {CRS_PROJECTED}",
+            },
+        ]
+
+    filter_sig = (
+        f"{sorted(zone_types) if zone_types is not None else 'all'}|"
+        f"{dates}|{date_range}|{hours}|{hour_range}"
+    )
 
     return {
         "ok": True,
-        "has_mobility": True,
-        "message": "",
-        "status": status,
+        "has_mobility": bundle["has_mobility"],
+        "has_filtered_traffic": matched_pings > 0,
+        "message": bundle["message"],
+        "status": bundle["status"],
         "total_pings": total_pings,
         "matched_pings": matched_pings,
         "unmatched_pings": unmatched_pings,
-        "zone_count": int(len(zones_gdf)),
+        "zone_count": zone_count,
         "active_zone_count": active_zone_count,
-        "store_count": stores_count,
-        "candidate_count": candidate_count,
+        "store_count": bundle["store_count"],
+        "candidate_count": bundle["candidate_count"],
         "avg_daily_pings": avg_daily_pings,
         "peak_hour_label": peak_hour_label,
         "peak_hour_pings": peak_hour_pings,
@@ -744,5 +905,220 @@ def load_overview_analytics(data_dir: Path = SAMPLE_DATA_DIR) -> dict[str, Any]:
         "hourly_profile_df": hourly_profile_df,
         "zone_summary_df": zone_summary_df,
         "zone_type_df": zone_type_df,
+        "zone_map_gdf": zone_map_gdf,
         "insights": insights,
+        "filter_signature": filter_sig,
     }
+
+
+def _default_filter_state(bundle: dict[str, Any]) -> dict[str, Any]:
+    """Return canonical default filter state covering all zone types, dates, and hours."""
+    all_types = list(bundle.get("available_zone_types", []))
+    all_dates = list(bundle.get("available_dates", []))
+    first_date = all_dates[0] if all_dates else ""
+    last_date = all_dates[-1] if all_dates else ""
+    return {
+        "zone_types": all_types,
+        "date_mode": "All Dates",
+        "single_date": first_date,
+        "date_range": (first_date, last_date),
+        "hour_mode": "All Hours (00:00–23:00)",
+        "single_hour": 12,
+        "hour_range": (0, 23),
+    }
+
+
+def render_sidebar_filters(bundle: dict[str, Any], page_key: str) -> dict[str, Any]:
+    """Render synced Day 17 sidebar filters (zone type, date, hour) and return filter args."""
+    all_types = list(bundle.get("available_zone_types", []))
+    all_dates = list(bundle.get("available_dates", []))
+    defaults = _default_filter_state(bundle)
+
+    if "gp_filters" not in st.session_state:
+        st.session_state["gp_filters"] = defaults.copy()
+    state = st.session_state["gp_filters"]
+
+    # Normalize stored values against current dataset options.
+    state["zone_types"] = [zt for zt in state.get("zone_types", all_types) if zt in all_types]
+    if all_dates:
+        if state.get("single_date") not in all_dates:
+            state["single_date"] = all_dates[0]
+        dr = state.get("date_range", (all_dates[0], all_dates[-1]))
+        if not isinstance(dr, (tuple, list)) or len(dr) != 2 or dr[0] not in all_dates or dr[1] not in all_dates:
+            state["date_range"] = (all_dates[0], all_dates[-1])
+
+    with st.sidebar:
+        st.markdown(
+            '<div class="gp-sb-box"><div class="gp-sb-label">Day 17 · Filters</div>'
+            "Filter zone polygons, daily trends, and hourly demand charts below.</div>",
+            unsafe_allow_html=True,
+        )
+
+        selected_types = st.multiselect(
+            "Zone Type",
+            options=all_types,
+            default=state["zone_types"],
+            format_func=lambda zt: zt.title(),
+            key=f"gp_w_{page_key}_zone_types",
+            help="Select one or more zoning classes. Clear all or click Reset to adjust.",
+        )
+        state["zone_types"] = list(selected_types)
+
+        date_modes = ["All Dates", "Single Date", "Date Range"]
+        if not all_dates:
+            st.caption("Date Filter: No mobility dates available")
+            state["date_mode"] = "All Dates"
+        else:
+            current_date_mode = state.get("date_mode", "All Dates")
+            date_mode_idx = date_modes.index(current_date_mode) if current_date_mode in date_modes else 0
+            date_mode = st.selectbox(
+                "Date Filter",
+                options=date_modes,
+                index=date_mode_idx,
+                key=f"gp_w_{page_key}_date_mode",
+            )
+            state["date_mode"] = date_mode
+            if date_mode == "Single Date":
+                s_idx = all_dates.index(state["single_date"]) if state["single_date"] in all_dates else 0
+                state["single_date"] = st.selectbox(
+                    "Select Date",
+                    options=all_dates,
+                    index=s_idx,
+                    key=f"gp_w_{page_key}_single_date",
+                )
+            elif date_mode == "Date Range":
+                if len(all_dates) >= 2:
+                    state["date_range"] = st.select_slider(
+                        "Select Date Range",
+                        options=all_dates,
+                        value=tuple(state["date_range"]),
+                        key=f"gp_w_{page_key}_date_range",
+                    )
+                else:
+                    st.caption(f"Only 1 date available: {all_dates[0]}")
+                    state["date_range"] = (all_dates[0], all_dates[0])
+
+        hour_modes = ["All Hours (00:00–23:00)", "Hour Range", "Single Hour"]
+        current_hour_mode = state.get("hour_mode", "All Hours (00:00–23:00)")
+        hour_mode_idx = hour_modes.index(current_hour_mode) if current_hour_mode in hour_modes else 0
+        hour_mode = st.selectbox(
+            "Hour Filter",
+            options=hour_modes,
+            index=hour_mode_idx,
+            key=f"gp_w_{page_key}_hour_mode",
+        )
+        state["hour_mode"] = hour_mode
+
+        if hour_mode == "Hour Range":
+            hr_val = state.get("hour_range", (0, 23))
+            state["hour_range"] = st.slider(
+                "Select Hour Range",
+                min_value=0,
+                max_value=23,
+                value=(int(hr_val[0]), int(hr_val[1])),
+                format="%02d:00",
+                key=f"gp_w_{page_key}_hour_range",
+            )
+        elif hour_mode == "Single Hour":
+            sh_val = int(state.get("single_hour", 12))
+            state["single_hour"] = st.selectbox(
+                "Select Hour",
+                options=list(range(24)),
+                index=sh_val if 0 <= sh_val <= 23 else 12,
+                format_func=lambda h: f"{h:02d}:00",
+                key=f"gp_w_{page_key}_single_hour",
+            )
+
+        if st.button("Reset to All Data", key=f"gp_w_{page_key}_reset", use_container_width=True):
+            st.session_state["gp_filters"] = _default_filter_state(bundle)
+            for k in [key for key in st.session_state if key.startswith("gp_w_")]:
+                del st.session_state[k]
+            st.rerun()
+
+    # Build clean filter arguments + human-readable active labels
+    if set(state["zone_types"]) == set(all_types) and len(all_types) > 0:
+        zone_arg: list[str] | None = None
+        zone_label = f"All ({len(all_types)} classes)"
+    elif len(state["zone_types"]) == 0:
+        zone_arg = []
+        zone_label = "None selected"
+    else:
+        zone_arg = list(state["zone_types"])
+        zone_label = ", ".join(zt.title() for zt in zone_arg)
+
+    dates_arg: list[str] | None = None
+    date_range_arg: tuple[str, str] | None = None
+    if not all_dates or state["date_mode"] == "All Dates":
+        date_label = "All Dates"
+    elif state["date_mode"] == "Single Date":
+        dates_arg = [state["single_date"]]
+        date_label = state["single_date"]
+    else:
+        d_start, d_end = state["date_range"]
+        if d_start == all_dates[0] and d_end == all_dates[-1]:
+            date_label = "All Dates"
+        else:
+            date_range_arg = (d_start, d_end)
+            date_label = f"{d_start} → {d_end}"
+
+    hours_arg: list[int] | None = None
+    hour_range_arg: tuple[int, int] | None = None
+    if state["hour_mode"] == "All Hours (00:00–23:00)":
+        hour_label = "All Hours (00:00–23:00)"
+    elif state["hour_mode"] == "Single Hour":
+        sh = int(state["single_hour"])
+        hours_arg = [sh]
+        hour_label = f"{sh:02d}:00"
+    else:
+        h_start, h_end = state["hour_range"]
+        if h_start == 0 and h_end == 23:
+            hour_label = "All Hours (00:00–23:00)"
+        else:
+            hour_range_arg = (int(h_start), int(h_end))
+            hour_label = f"{int(h_start):02d}:00 – {int(h_end):02d}:00"
+
+    return {
+        "zone_types": zone_arg,
+        "dates": dates_arg,
+        "date_range": date_range_arg,
+        "hours": hours_arg,
+        "hour_range": hour_range_arg,
+        "zone_label": zone_label,
+        "date_label": date_label,
+        "hour_label": hour_label,
+        "is_filtered": any(x is not None for x in (zone_arg, dates_arg, date_range_arg, hours_arg, hour_range_arg)),
+    }
+
+
+def render_active_filter_bar(filter_state: dict[str, Any], filtered: dict[str, Any]) -> None:
+    """Display a clean horizontal summary of active Day 17 filters and matched counts."""
+    status_pill = (
+        '<span class="gp-pill gp-pill-blue">Filtered View</span>'
+        if filter_state.get("is_filtered")
+        else '<span class="gp-pill gp-pill-teal">All Data</span>'
+    )
+    st.markdown(
+        f"""
+        <div class="gp-card" style="padding:10px 14px;margin-bottom:14px;display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;">
+          {status_pill}
+          <span style="font-size:12px;color:#475569;"><strong>Zones:</strong> {html.escape(str(filter_state['zone_label']))}</span>
+          <span style="font-size:12px;color:#CBD5E1;">|</span>
+          <span style="font-size:12px;color:#475569;"><strong>Date:</strong> {html.escape(str(filter_state['date_label']))}</span>
+          <span style="font-size:12px;color:#CBD5E1;">|</span>
+          <span style="font-size:12px;color:#475569;"><strong>Hour:</strong> {html.escape(str(filter_state['hour_label']))}</span>
+          <span style="margin-left:auto;font-size:12px;font-weight:700;color:#1E293B;">
+            {filtered['zone_count']} zones · {filtered['matched_pings']:,} matched pings
+          </span>
+        </div>
+        """,
+        unsafe_allow_html=True,
+    )
+
+
+@st.cache_data(show_spinner=False)
+def load_overview_analytics(data_dir: Path = SAMPLE_DATA_DIR) -> dict[str, Any]:
+    """Load real Delhi spatial + footfall aggregates for the Overview dashboard."""
+    bundle = load_base_geospatial_bundle(data_dir)
+    if not bundle.get("ok"):
+        return bundle
+    return apply_geopulse_filters(bundle)
