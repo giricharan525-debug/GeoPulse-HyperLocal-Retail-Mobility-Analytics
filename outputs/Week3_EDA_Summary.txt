@@ -1,0 +1,30 @@
+
+GEOPULSE - WEEK 3 EDA SUMMARY
+
+1. Highest Activity Store:
+S145
+
+2. Lowest Activity Store:
+S030
+
+3. Busiest Hour:
+13
+
+4. Quietest Hour:
+12
+
+5. Total Shared Devices:
+100
+
+6. Total Store Pairs:
+11175
+
+IMPORTANT LIMITATION:
+
+This project uses synthetic GPS data.
+Device observations are activity proxies.
+They do not confirm actual customers,
+purchases, sales, or revenue.
+
+Store overlap indicates possible movement
+overlap and does not prove cannibalization.
