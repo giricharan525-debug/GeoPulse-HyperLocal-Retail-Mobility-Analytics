@@ -9,6 +9,7 @@ from typing import Any
 
 import geopandas as gpd
 import pandas as pd
+import plotly.graph_objects as go
 import streamlit as st
 
 APP_DIR = Path(__file__).resolve().parent
@@ -22,6 +23,8 @@ from geopulse.analytics.footfall import (
     filter_hourly_footfall,
 )
 from geopulse.analytics.zone_summary import (
+    build_hourly_traffic_series,
+    compute_dashboard_kpis,
     compute_hourly_profile,
     summarize_by_zone_type,
     summarize_daily_footfall,
@@ -661,6 +664,7 @@ def load_base_geospatial_bundle(data_dir: Path = SAMPLE_DATA_DIR) -> dict[str, A
     candidate_count = int(status["candidate_sites"]["rows"]) if status["candidate_sites"]["available"] else 0
 
     hourly_df = pd.DataFrame()
+    matched_points_meta = pd.DataFrame(columns=["zone_type", "date", "hour", "device_id"])
     join_summary: dict[str, int] = {"total_points": 0, "matched_points": 0, "unmatched_points": 0}
     has_mobility = False
     mobility_note = ""
@@ -676,6 +680,28 @@ def load_base_geospatial_bundle(data_dir: Path = SAMPLE_DATA_DIR) -> dict[str, A
             else:
                 join_res = assign_points_to_zones(mobility_gdf, clean_zones, predicate="intersects")
                 hourly_df = aggregate_hourly_footfall(join_res.matched_points)
+                matched = join_res.matched_points
+                if not matched.empty:
+                    meta = pd.DataFrame(index=matched.index)
+                    meta["zone_type"] = (
+                        matched["zone_type"].fillna("unknown").astype(str).str.strip().str.lower()
+                        if "zone_type" in matched.columns
+                        else "unknown"
+                    )
+                    if "timestamp" in matched.columns:
+                        ts = pd.to_datetime(matched["timestamp"], errors="coerce")
+                        meta["date"] = ts.dt.strftime("%Y-%m-%d")
+                        meta["hour"] = ts.dt.hour
+                    elif {"date", "hour"}.issubset(matched.columns):
+                        meta["date"] = matched["date"].astype(str)
+                        meta["hour"] = pd.to_numeric(matched["hour"], errors="coerce")
+                    else:
+                        meta["date"] = ""
+                        meta["hour"] = pd.NA
+                    meta["device_id"] = (
+                        matched["device_id"] if "device_id" in matched.columns else pd.NA
+                    )
+                    matched_points_meta = meta.loc[meta["date"].notna() & meta["hour"].notna()].copy()
                 join_summary = {
                     "total_points": int(join_res.summary.get("total_points", len(mobility_gdf))),
                     "matched_points": int(join_res.summary.get("matched_points", len(join_res.matched_points))),
@@ -697,6 +723,7 @@ def load_base_geospatial_bundle(data_dir: Path = SAMPLE_DATA_DIR) -> dict[str, A
         "status": status,
         "zones_gdf": clean_zones,
         "hourly_df": hourly_df,
+        "matched_points_meta": matched_points_meta,
         "join_summary": join_summary,
         "has_mobility": has_mobility,
         "store_count": stores_count,
@@ -741,7 +768,24 @@ def apply_geopulse_filters(
     zone_map_gdf = prepare_zone_map_data(filtered_zones_gdf, zone_summary_df=zone_summary_df)
     daily_zone_df = summarize_daily_footfall(filtered_hourly_df)
     hourly_profile_df = compute_hourly_profile(filtered_hourly_df)
+    hourly_series_df = build_hourly_traffic_series(
+        filtered_hourly_df, hours=hours, hour_range=hour_range
+    )
     zone_type_df = summarize_by_zone_type(filtered_hourly_df, zones_gdf=filtered_zones_gdf)
+
+    matched_meta: pd.DataFrame | None = bundle.get("matched_points_meta")
+    filtered_meta = (
+        filter_hourly_footfall(
+            matched_meta,
+            zone_types=zone_types,
+            dates=dates,
+            date_range=date_range,
+            hours=hours,
+            hour_range=hour_range,
+        )
+        if matched_meta is not None
+        else None
+    )
 
     if not daily_zone_df.empty:
         daily_df = (
@@ -765,33 +809,25 @@ def apply_geopulse_filters(
 
     join_summary = bundle["join_summary"]
     total_pings = int(join_summary["total_points"])
-    matched_pings = int(filtered_hourly_df["observation_count"].sum()) if not filtered_hourly_df.empty else 0
     unmatched_pings = int(join_summary["unmatched_points"])
 
-    zone_count = int(len(filtered_zones_gdf))
-    active_zone_count = (
-        int((zone_summary_df["total_observations"] > 0).sum()) if not zone_summary_df.empty else 0
+    kpis = compute_dashboard_kpis(
+        filtered_hourly_df,
+        zones_gdf=filtered_zones_gdf,
+        zone_summary_df=zone_summary_df,
+        matched_points_df=filtered_meta,
+        unmatched_points=unmatched_pings,
     )
+
+    matched_pings = kpis["total_observations"]
+    zone_count = kpis["zones_in_scope"]
+    active_zone_count = kpis["zones_with_traffic"]
     avg_daily_pings = int(round(daily_df["daily_observations"].mean())) if not daily_df.empty else 0
-
-    if not hourly_agg_df.empty:
-        peak_row = hourly_agg_df.sort_values(["total_observations", "hour"], ascending=[False, True]).iloc[0]
-        peak_hour = int(peak_row["hour"])
-        peak_hour_label = f"{peak_hour:02d}:00"
-        peak_hour_pings = int(peak_row["total_observations"])
-    else:
-        peak_hour_label = "No traffic"
-        peak_hour_pings = 0
-
-    if not zone_summary_df.empty and zone_summary_df["total_observations"].max() > 0:
-        top_zone = zone_summary_df.sort_values(["total_observations", "zone_id"], ascending=[False, True]).iloc[0]
-        top_zone_name = str(top_zone["zone_name"])
-        top_zone_type = str(top_zone["zone_type"])
-        top_zone_pings = int(top_zone["total_observations"])
-    else:
-        top_zone_name = "N/A"
-        top_zone_type = "unknown"
-        top_zone_pings = 0
+    peak_hour_label = kpis["peak_hour_label"]
+    peak_hour_pings = kpis["peak_hour_observations"]
+    top_zone_name = kpis["busiest_zone_name"] if matched_pings > 0 else "N/A"
+    top_zone_type = kpis["busiest_zone_type"] or "unknown"
+    top_zone_pings = kpis["busiest_zone_observations"]
 
     if not daily_df.empty:
         min_date = pd.to_datetime(daily_df["date"]).min().strftime("%b %d")
@@ -902,10 +938,12 @@ def apply_geopulse_filters(
         "date_window_label": date_window_label,
         "daily_df": daily_df,
         "hourly_agg_df": hourly_agg_df,
+        "hourly_series_df": hourly_series_df,
         "hourly_profile_df": hourly_profile_df,
         "zone_summary_df": zone_summary_df,
         "zone_type_df": zone_type_df,
         "zone_map_gdf": zone_map_gdf,
+        "kpis": kpis,
         "insights": insights,
         "filter_signature": filter_sig,
     }
@@ -1122,3 +1160,155 @@ def load_overview_analytics(data_dir: Path = SAMPLE_DATA_DIR) -> dict[str, Any]:
     if not bundle.get("ok"):
         return bundle
     return apply_geopulse_filters(bundle)
+
+
+def render_day18_kpi_row(kpis: dict[str, Any]) -> None:
+    """Render the four Day 18 KPI cards (observations, zones covered, busiest zone, peak hour)."""
+    total_obs = int(kpis.get("total_observations", 0))
+    unique_devices = kpis.get("unique_devices")
+    if total_obs == 0:
+        obs_pill = "0 observations"
+        obs_tone = "gray"
+        obs_cap = f"{kpis.get('unmatched_points', 0):,} unmatched"
+    elif unique_devices is not None:
+        obs_pill = f"{unique_devices:,} unique devices"
+        obs_tone = "blue"
+        obs_cap = f"raw pings · {kpis.get('unmatched_points', 0):,} unmatched"
+    else:
+        obs_pill = f"{kpis.get('avg_hourly_unique_devices', 0.0)} avg devices/hr"
+        obs_tone = "blue"
+        obs_cap = "raw pings"
+
+    zones_cov = int(kpis.get("zones_with_traffic", 0))
+    zones_scope = int(kpis.get("zones_in_scope", 0))
+    zero_zones = int(kpis.get("zero_traffic_zones", 0))
+    cov_pct = float(kpis.get("coverage_pct", 0.0))
+
+    busiest_name = str(kpis.get("busiest_zone_name", "No traffic"))
+    busiest_obs = int(kpis.get("busiest_zone_observations", 0))
+    busiest_share = float(kpis.get("busiest_zone_share_pct", 0.0))
+    if busiest_obs == 0:
+        busy_pill = "0 pings"
+        busy_tone = "gray"
+        busy_cap = "zero-traffic slice"
+    elif kpis.get("busiest_zone_tied"):
+        busy_pill = f"Tied · {busiest_obs:,} each"
+        busy_tone = "amber"
+        busy_cap = f"{len(kpis.get('busiest_zone_tied_names', []))} zones tied"
+    else:
+        busy_pill = f"{busiest_obs:,} pings ({busiest_share:.1f}%)"
+        busy_tone = "teal"
+        busy_cap = str(kpis.get("busiest_zone_type", ""))
+
+    peak_label = str(kpis.get("peak_hour_label", "No traffic"))
+    peak_obs = int(kpis.get("peak_hour_observations", 0))
+    mean_obs = float(kpis.get("hourly_mean_observations", 0.0))
+    if peak_obs == 0:
+        peak_pill = "No traffic"
+        peak_tone = "gray"
+        peak_cap = "empty hour slice"
+    elif kpis.get("hourly_is_flat"):
+        peak_pill = f"Flat · {peak_obs:,}/hr"
+        peak_tone = "blue"
+        peak_cap = "all active hours equal"
+    elif kpis.get("hourly_is_near_uniform"):
+        lift = float(kpis.get("hourly_peak_lift_pct", 0.0))
+        peak_pill = f"Nearly uniform (+{lift:.1f}%)"
+        peak_tone = "amber"
+        peak_cap = f"{peak_obs:,} vs {mean_obs:,.0f} mean/hr"
+    elif kpis.get("peak_hour_tied"):
+        peak_pill = f"Tied · {peak_obs:,} pings"
+        peak_tone = "amber"
+        peak_cap = f"{len(kpis.get('peak_hour_tied_hours', []))} hours tied"
+    else:
+        peak_pill = f"{peak_obs:,} pings"
+        peak_tone = "green"
+        peak_cap = f"mean {mean_obs:,.0f}/active hr"
+
+    render_kpi_cards(
+        [
+            {
+                "label": "Total Observations",
+                "value": f"{total_obs:,}",
+                "pill_text": obs_pill,
+                "pill_tone": obs_tone,
+                "caption": obs_cap,
+                "dot_color": "#2563EB",
+            },
+            {
+                "label": "Zones Covered",
+                "value": f"{zones_cov} / {zones_scope}",
+                "pill_text": f"{cov_pct:.0f}% active" if zones_scope else "0 zones",
+                "pill_tone": "green" if zones_cov > 0 else "gray",
+                "caption": f"{zero_zones} zero-traffic",
+                "dot_color": "#16A34A",
+            },
+            {
+                "label": "Busiest Zone",
+                "value": busiest_name,
+                "pill_text": busy_pill,
+                "pill_tone": busy_tone,
+                "caption": busy_cap,
+                "dot_color": "#14B8A6",
+            },
+            {
+                "label": "Peak Hour",
+                "value": peak_label,
+                "pill_text": peak_pill,
+                "pill_tone": peak_tone,
+                "caption": peak_cap,
+                "dot_color": "#D97706",
+            },
+        ]
+    )
+
+
+def build_hourly_traffic_figure(
+    hourly_series_df: pd.DataFrame,
+    kpis: dict[str, Any],
+) -> go.Figure:
+    """Build an interactive Plotly hourly footfall bar chart highlighting peaks/flat states."""
+    peak_hours = set(kpis.get("peak_hour_tied_hours", []))
+    is_flat = bool(kpis.get("hourly_is_flat", False))
+    bar_colors: list[str] = []
+    for _, row in hourly_series_df.iterrows():
+        obs = int(row["total_observations"])
+        hr = int(row["hour"])
+        if obs == 0:
+            bar_colors.append("#E2E8F0")
+        elif not is_flat and hr in peak_hours:
+            bar_colors.append("#D97706")
+        else:
+            bar_colors.append("#2563EB")
+
+    fig = go.Figure(
+        go.Bar(
+            x=hourly_series_df["hour_label"],
+            y=hourly_series_df["total_observations"],
+            marker=dict(color=bar_colors, line=dict(width=0)),
+            hovertemplate="Hour <b>%{x}</b><br>Synthetic GPS pings: <b>%{y:,}</b><extra></extra>",
+        )
+    )
+
+    mean_active = float(kpis.get("hourly_mean_observations", 0.0))
+    if mean_active > 0 and len(hourly_series_df) > 1:
+        fig.add_hline(
+            y=mean_active,
+            line_dash="dot",
+            line_color="#64748B",
+            annotation_text=f"Active-hour mean ({mean_active:,.0f})",
+            annotation_position="top right",
+            annotation_font=dict(size=10.5, color="#475569"),
+        )
+
+    fig.update_layout(
+        height=310,
+        margin=dict(l=8, r=12, t=12, b=8),
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
+        font=dict(color="#64748B", size=11),
+        xaxis=dict(showgrid=False, linecolor="#E2E8F0", type="category"),
+        yaxis=dict(showgrid=True, gridcolor="#EEF2F7", zeroline=False, rangemode="tozero"),
+        showlegend=False,
+    )
+    return fig

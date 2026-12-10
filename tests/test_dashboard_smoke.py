@@ -202,3 +202,28 @@ def test_overview_and_footfall_pages_accept_date_and_hour_filters() -> None:
         assert not at.exception
 
 
+def test_day18_overview_kpis_distinguish_pings_and_devices_and_uniform_hours() -> None:
+    load_base_geospatial_bundle.clear()
+    bundle = load_base_geospatial_bundle()
+    filtered = apply_geopulse_filters(bundle)
+    kpis = filtered["kpis"]
+
+    assert kpis["total_observations"] == 60_000
+    assert kpis["unique_devices"] == 100
+    assert kpis["zones_with_traffic"] == 3
+    assert kpis["zones_in_scope"] == 8
+    assert kpis["hourly_is_near_uniform"] is True
+    assert len(filtered["hourly_series_df"]) == 24
+
+    # Overview handles zero-traffic residential filter without crashing
+    at = AppTest.from_file(str(APP_DIR / "streamlit_app.py"), default_timeout=20)
+    at.run()
+    assert not at.exception
+    at.sidebar.multiselect[0].set_value(["residential"]).run()
+    assert not at.exception
+    assert len(at.info) >= 1
+
+
+
+
+

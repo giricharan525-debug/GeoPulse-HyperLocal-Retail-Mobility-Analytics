@@ -7,6 +7,8 @@ import pandas as pd
 from geopulse.analytics.footfall import aggregate_hourly_footfall, filter_hourly_footfall
 from geopulse.analytics.pipeline import run_spatial_footfall_pipeline
 from geopulse.analytics.zone_summary import (
+    build_hourly_traffic_series,
+    compute_dashboard_kpis,
     compute_hourly_profile,
     summarize_by_zone_type,
     summarize_daily_footfall,
@@ -169,4 +171,89 @@ def test_filter_hourly_footfall_by_zone_type_date_and_hour() -> None:
         hours=[14, 20],
     )
     assert int(range_filtered["observation_count"].sum()) == 70
+
+
+def test_compute_dashboard_kpis_handles_ties_flat_hours_unique_devices_and_empty() -> None:
+    import geopandas as gpd
+    from shapely.geometry import Polygon
+    from geopulse.config import CRS_GEOGRAPHIC
+
+    zones_gdf = gpd.GeoDataFrame(
+        {
+            "zone_id": ["Z1", "Z2", "Z3"],
+            "zone_name": ["Alpha", "Beta", "Gamma"],
+            "zone_type": ["commercial", "mixed-use", "residential"],
+        },
+        geometry=[
+            Polygon([(77.20, 28.60), (77.21, 28.60), (77.21, 28.61), (77.20, 28.61), (77.20, 28.60)]),
+            Polygon([(77.21, 28.60), (77.22, 28.60), (77.22, 28.61), (77.21, 28.61), (77.21, 28.60)]),
+            Polygon([(77.22, 28.60), (77.23, 28.60), (77.23, 28.61), (77.22, 28.61), (77.22, 28.60)]),
+        ],
+        crs=CRS_GEOGRAPHIC,
+    )
+
+    # Flat hourly distribution across 2 active hours AND tied busiest zones (Z1 & Z2 both have 20)
+    hourly_flat = pd.DataFrame(
+        {
+            "zone_id": ["Z1", "Z1", "Z2", "Z2"],
+            "zone_name": ["Alpha", "Alpha", "Beta", "Beta"],
+            "zone_type": ["commercial", "commercial", "mixed-use", "mixed-use"],
+            "date": ["2025-01-01"] * 4,
+            "hour": [10, 11, 10, 11],
+            "observation_count": [10, 10, 10, 10],
+            "unique_device_count": [2, 2, 2, 2],
+        }
+    )
+    # Same 3 devices pinged repeatedly across hours -> unique_devices must be 3, not 8
+    matched_pts = pd.DataFrame({"device_id": ["D1", "D2", "D1", "D3"] * 10})
+
+    kpis_flat = compute_dashboard_kpis(
+        hourly_flat,
+        zones_gdf=zones_gdf,
+        matched_points_df=matched_pts,
+        unmatched_points=0,
+    )
+    assert kpis_flat["total_observations"] == 40
+    assert kpis_flat["unique_devices"] == 3
+    assert kpis_flat["zones_with_traffic"] == 2
+    assert kpis_flat["zones_in_scope"] == 3
+    assert kpis_flat["busiest_zone_tied"] is True
+    assert kpis_flat["busiest_zone_tied_names"] == ["Alpha", "Beta"]
+    assert kpis_flat["hourly_is_flat"] is True
+    assert kpis_flat["peak_hour_label"] == "Flat (tied)"
+
+    # Subset peak tie (10:00 and 12:00 tied at 30, 11:00 at 10)
+    hourly_tie = pd.DataFrame(
+        {
+            "zone_id": ["Z1", "Z1", "Z1"],
+            "zone_name": ["Alpha", "Alpha", "Alpha"],
+            "zone_type": ["commercial", "commercial", "commercial"],
+            "date": ["2025-01-01"] * 3,
+            "hour": [10, 11, 12],
+            "observation_count": [30, 10, 30],
+            "unique_device_count": [5, 3, 4],
+        }
+    )
+    kpis_tie = compute_dashboard_kpis(hourly_tie, zones_gdf=zones_gdf)
+    assert kpis_tie["hourly_is_flat"] is False
+    assert kpis_tie["peak_hour_tied"] is True
+    assert kpis_tie["peak_hour_tied_hours"] == [10, 12]
+    assert kpis_tie["peak_hour_label"] == "10:00 (+1 tie)"
+
+    # Empty hourly state preserves zones_in_scope with zero traffic cleanly
+    kpis_empty = compute_dashboard_kpis(pd.DataFrame(), zones_gdf=zones_gdf)
+    assert kpis_empty["total_observations"] == 0
+    assert kpis_empty["zones_with_traffic"] == 0
+    assert kpis_empty["zones_in_scope"] == 3
+    assert kpis_empty["busiest_zone_name"] == "No traffic"
+    assert kpis_empty["peak_hour_label"] == "No traffic"
+
+    series_24 = build_hourly_traffic_series(hourly_tie)
+    assert len(series_24) == 24
+    assert int(series_24.loc[series_24["hour"] == 10, "total_observations"].iloc[0]) == 30
+    assert int(series_24.loc[series_24["hour"] == 3, "total_observations"].iloc[0]) == 0
+    series_window = build_hourly_traffic_series(hourly_tie, hour_range=(10, 12))
+    assert list(series_window["hour"]) == [10, 11, 12]
+
+
 

@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable
+from typing import Any
+
 import geopandas as gpd
 import pandas as pd
 
@@ -249,3 +252,201 @@ def summarize_by_zone_type(
             by_type[int_col] = by_type[int_col].astype(int)
 
     return by_type.sort_values("total_observations", ascending=False).reset_index(drop=True)
+
+
+def build_hourly_traffic_series(
+    hourly_df: pd.DataFrame,
+    hours: Iterable[int] | None = None,
+    hour_range: tuple[int, int] | None = None,
+) -> pd.DataFrame:
+    """Aggregate observations by hour of day and fill inactive hours in scope with 0."""
+    if hours is not None:
+        axis_hours = sorted({int(h) for h in hours if 0 <= int(h) <= 23})
+    elif hour_range is not None:
+        start_h, end_h = int(hour_range[0]), int(hour_range[1])
+        if start_h > end_h:
+            start_h, end_h = end_h, start_h
+        axis_hours = list(range(max(0, start_h), min(23, end_h) + 1))
+    else:
+        axis_hours = list(range(24))
+
+    if not axis_hours:
+        return pd.DataFrame(columns=["hour", "hour_label", "total_observations"])
+
+    base = pd.DataFrame({"hour": axis_hours})
+    if not hourly_df.empty and {"hour", "observation_count"}.issubset(hourly_df.columns):
+        agg = (
+            hourly_df.groupby("hour", dropna=False)["observation_count"]
+            .sum()
+            .rename("total_observations")
+            .reset_index()
+        )
+        merged = base.merge(agg, on="hour", how="left")
+    else:
+        merged = base.copy()
+        merged["total_observations"] = 0
+
+    merged["total_observations"] = merged["total_observations"].fillna(0).astype(int)
+    merged["hour_label"] = merged["hour"].apply(lambda h: f"{int(h):02d}:00")
+    return merged[["hour", "hour_label", "total_observations"]]
+
+
+def _analyze_hourly_distribution(hourly_df: pd.DataFrame) -> dict[str, Any]:
+    """Summarize peak hour, tie status, and flat/near-uniform behavior for an hourly table."""
+    if not hourly_df.empty and {"hour", "observation_count"}.issubset(hourly_df.columns):
+        hour_totals = (
+            hourly_df.groupby("hour", dropna=False)["observation_count"]
+            .sum()
+            .reset_index()
+            .sort_values("hour")
+        )
+        hour_totals = hour_totals.loc[hour_totals["observation_count"] > 0]
+    else:
+        hour_totals = pd.DataFrame(columns=["hour", "observation_count"])
+
+    if hour_totals.empty:
+        return {
+            "peak_hour": None,
+            "peak_hour_label": "No traffic",
+            "peak_hour_observations": 0,
+            "peak_hour_tied": False,
+            "peak_hour_tied_hours": [],
+            "hourly_is_flat": False,
+            "hourly_is_near_uniform": False,
+            "hourly_cv_pct": 0.0,
+            "hourly_peak_lift_pct": 0.0,
+            "hourly_mean_observations": 0.0,
+        }
+
+    counts = hour_totals["observation_count"].astype(float)
+    max_h_obs = int(counts.max())
+    min_h_obs = int(counts.min())
+    mean_h_obs = float(counts.mean())
+    tied_hours = sorted(
+        int(h) for h in hour_totals.loc[hour_totals["observation_count"] == max_h_obs, "hour"]
+    )
+    n_active_hours = len(hour_totals)
+    hourly_is_flat = n_active_hours > 1 and min_h_obs == max_h_obs
+    hourly_peak_lift_pct = (
+        round(((max_h_obs - mean_h_obs) / mean_h_obs * 100.0), 1) if mean_h_obs > 0 else 0.0
+    )
+    hourly_cv_pct = (
+        round(float(counts.std(ddof=0) / mean_h_obs * 100.0), 1)
+        if n_active_hours > 1 and mean_h_obs > 0
+        else 0.0
+    )
+    hourly_is_near_uniform = (not hourly_is_flat) and (n_active_hours > 1) and (hourly_peak_lift_pct < 5.0)
+    peak_hour_tied = len(tied_hours) > 1
+    if hourly_is_flat:
+        peak_hour_label = "Flat (tied)"
+    elif peak_hour_tied:
+        peak_hour_label = f"{tied_hours[0]:02d}:00 (+{len(tied_hours) - 1} tie)"
+    else:
+        peak_hour_label = f"{tied_hours[0]:02d}:00"
+
+    return {
+        "peak_hour": tied_hours[0],
+        "peak_hour_label": peak_hour_label,
+        "peak_hour_observations": max_h_obs,
+        "peak_hour_tied": peak_hour_tied,
+        "peak_hour_tied_hours": tied_hours,
+        "hourly_is_flat": hourly_is_flat,
+        "hourly_is_near_uniform": hourly_is_near_uniform,
+        "hourly_cv_pct": hourly_cv_pct,
+        "hourly_peak_lift_pct": hourly_peak_lift_pct,
+        "hourly_mean_observations": round(mean_h_obs, 1),
+    }
+
+
+def compute_dashboard_kpis(
+    hourly_df: pd.DataFrame,
+    zones_gdf: gpd.GeoDataFrame | None = None,
+    zone_summary_df: pd.DataFrame | None = None,
+    matched_points_df: pd.DataFrame | None = None,
+    unmatched_points: int = 0,
+) -> dict[str, Any]:
+    """Compute Day 18 KPI metrics cleanly handling ties, flat hours, and empty states."""
+    summary = (
+        zone_summary_df
+        if zone_summary_df is not None
+        else summarize_zones(hourly_df, zones_gdf=zones_gdf)
+    )
+
+    total_observations = (
+        int(hourly_df["observation_count"].sum())
+        if not hourly_df.empty and "observation_count" in hourly_df.columns
+        else 0
+    )
+
+    unique_devices: int | None = None
+    if matched_points_df is not None and "device_id" in matched_points_df.columns:
+        unique_devices = int(matched_points_df["device_id"].dropna().nunique())
+
+    if (
+        not hourly_df.empty
+        and "unique_device_count" in hourly_df.columns
+        and hourly_df["unique_device_count"].notna().any()
+    ):
+        avg_hourly_unique_devices = round(float(hourly_df["unique_device_count"].mean()), 1)
+    else:
+        avg_hourly_unique_devices = 0.0
+
+    zones_in_scope = int(len(summary)) if not summary.empty else 0
+    zones_with_traffic = (
+        int((summary["total_observations"] > 0).sum()) if not summary.empty else 0
+    )
+    zero_traffic_zones = max(zones_in_scope - zones_with_traffic, 0)
+    coverage_pct = round((zones_with_traffic / zones_in_scope * 100.0), 1) if zones_in_scope else 0.0
+
+    # Busiest zone with explicit tie detection
+    positive_zones = (
+        summary.loc[summary["total_observations"] > 0] if not summary.empty else pd.DataFrame()
+    )
+    if positive_zones.empty:
+        busiest_zone_name = "No traffic"
+        busiest_zone_id = None
+        busiest_zone_type = ""
+        busiest_zone_observations = 0
+        busiest_zone_share_pct = 0.0
+        busiest_zone_tied = False
+        busiest_zone_tied_names: list[str] = []
+    else:
+        max_zone_obs = int(positive_zones["total_observations"].max())
+        tied_zones = positive_zones.loc[
+            positive_zones["total_observations"] == max_zone_obs
+        ].sort_values("zone_id")
+        first_zone = tied_zones.iloc[0]
+        busiest_zone_tied = len(tied_zones) > 1
+        busiest_zone_tied_names = [str(name) for name in tied_zones["zone_name"]]
+        busiest_zone_name = (
+            f"{first_zone['zone_name']} (+{len(tied_zones) - 1} tie)"
+            if busiest_zone_tied
+            else str(first_zone["zone_name"])
+        )
+        busiest_zone_id = str(first_zone["zone_id"])
+        busiest_zone_type = str(first_zone.get("zone_type", ""))
+        busiest_zone_observations = max_zone_obs
+        busiest_zone_share_pct = (
+            round((max_zone_obs / total_observations * 100.0), 1) if total_observations else 0.0
+        )
+
+    hour_stats = _analyze_hourly_distribution(hourly_df)
+
+    return {
+        "total_observations": total_observations,
+        "unique_devices": unique_devices,
+        "avg_hourly_unique_devices": avg_hourly_unique_devices,
+        "unmatched_points": int(unmatched_points),
+        "zones_in_scope": zones_in_scope,
+        "zones_with_traffic": zones_with_traffic,
+        "zero_traffic_zones": zero_traffic_zones,
+        "coverage_pct": coverage_pct,
+        "busiest_zone_name": busiest_zone_name,
+        "busiest_zone_id": busiest_zone_id,
+        "busiest_zone_type": busiest_zone_type,
+        "busiest_zone_observations": busiest_zone_observations,
+        "busiest_zone_share_pct": busiest_zone_share_pct,
+        "busiest_zone_tied": busiest_zone_tied,
+        "busiest_zone_tied_names": busiest_zone_tied_names,
+        **hour_stats,
+    }
