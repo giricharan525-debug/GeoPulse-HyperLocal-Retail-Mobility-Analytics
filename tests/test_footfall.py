@@ -8,6 +8,7 @@ from geopulse.analytics.footfall import aggregate_hourly_footfall, filter_hourly
 from geopulse.analytics.pipeline import run_spatial_footfall_pipeline
 from geopulse.analytics.zone_summary import (
     build_hourly_traffic_series,
+    compare_zones,
     compute_dashboard_kpis,
     compute_hourly_profile,
     summarize_by_zone_type,
@@ -254,6 +255,69 @@ def test_compute_dashboard_kpis_handles_ties_flat_hours_unique_devices_and_empty
     assert int(series_24.loc[series_24["hour"] == 3, "total_observations"].iloc[0]) == 0
     series_window = build_hourly_traffic_series(hourly_tie, hour_range=(10, 12))
     assert list(series_window["hour"]) == [10, 11, 12]
+
+
+def test_compare_zones_hourly_daily_peak_and_zero_traffic() -> None:
+    import geopandas as gpd
+    from shapely.geometry import Polygon
+    from geopulse.config import CRS_GEOGRAPHIC
+
+    zones_gdf = gpd.GeoDataFrame(
+        {
+            "zone_id": ["Z1", "Z2", "Z3"],
+            "zone_name": ["Alpha Commercial", "Beta Flat", "Gamma Quiet"],
+            "zone_type": ["commercial", "mixed-use", "residential"],
+        },
+        geometry=[
+            Polygon([(77.20, 28.60), (77.21, 28.60), (77.21, 28.61), (77.20, 28.61), (77.20, 28.60)]),
+            Polygon([(77.21, 28.60), (77.22, 28.60), (77.22, 28.61), (77.21, 28.61), (77.21, 28.60)]),
+            Polygon([(77.22, 28.60), (77.23, 28.60), (77.23, 28.61), (77.22, 28.61), (77.22, 28.60)]),
+        ],
+        crs=CRS_GEOGRAPHIC,
+    )
+    hourly_df = pd.DataFrame(
+        {
+            "zone_id": ["Z1", "Z1", "Z1", "Z2", "Z2"],
+            "zone_name": ["Alpha Commercial", "Alpha Commercial", "Alpha Commercial", "Beta Flat", "Beta Flat"],
+            "zone_type": ["commercial", "commercial", "commercial", "mixed-use", "mixed-use"],
+            "date": ["2025-01-01", "2025-01-01", "2025-01-02", "2025-01-01", "2025-01-02"],
+            "hour": [10, 14, 14, 10, 11],
+            "observation_count": [5, 25, 10, 8, 8],
+            "unique_device_count": [2, 6, 4, 3, 3],
+        }
+    )
+    matched_pts = pd.DataFrame(
+        {
+            "zone_id": ["Z1", "Z1", "Z1", "Z2", "Z2"],
+            "device_id": ["D1", "D1", "D2", "D3", "D4"],
+        }
+    )
+
+    single = compare_zones(hourly_df, zones_gdf, ["Z1"])
+    assert single["has_enough_zones"] is False
+
+    comp = compare_zones(hourly_df, zones_gdf, ["Z1", "Z2", "Z3"], matched_points_df=matched_pts)
+    assert comp["has_enough_zones"] is True
+    tbl = comp["comparison_table"].set_index("zone_id")
+    assert list(tbl.index) == ["Z1", "Z2", "Z3"]
+
+    assert tbl.loc["Z1", "total_observations"] == 40
+    assert tbl.loc["Z1", "unique_devices"] == 2
+    assert tbl.loc["Z1", "peak_hour_label"] == "14:00"
+
+    assert tbl.loc["Z2", "total_observations"] == 16
+    assert tbl.loc["Z2", "peak_hour_label"] == "Flat (tied)"
+
+    assert tbl.loc["Z3", "total_observations"] == 0
+    assert tbl.loc["Z3", "unique_devices"] == 0
+    assert tbl.loc["Z3", "peak_hour_label"] == "No traffic"
+    assert tbl.loc["Z3", "peak_pattern"] == "No traffic"
+
+    # Hourly aligned across 3 zones * 24 hours = 72 rows; daily aligned across 3 zones * 2 dates = 6 rows
+    assert len(comp["hourly_comparison"]) == 72
+    assert len(comp["daily_comparison"]) == 6
+    z3_daily = comp["daily_comparison"].loc[comp["daily_comparison"]["zone_id"] == "Z3", "daily_observations"]
+    assert (z3_daily == 0).all()
 
 
 

@@ -37,10 +37,17 @@ from geopulse.data.load_data import (
     load_stores,
     load_zones,
 )
-from geopulse.spatial.spatial_join import assign_points_to_zones
+from geopulse.spatial.spatial_join import (
+    assign_points_to_zones,
+    prepare_candidate_overlay_data,
+    prepare_store_overlay_data,
+)
 from geopulse.spatial.zone_detection import (
+    CANDIDATE_SITE_COLOR,
+    STORE_TYPE_COLORS,
     ZONE_TYPE_COLORS,
     filter_zones_by_type,
+    get_store_color,
     inspect_and_fix_geometries,
     prepare_zone_map_data,
 )
@@ -626,6 +633,30 @@ def load_zone_map_geodata(data_dir: Path = SAMPLE_DATA_DIR) -> tuple[gpd.GeoData
     return prepared, {"ok": True, "message": mobility_note}
 
 
+def _safe_load_overlay_layer(
+    file_path: Path,
+    loader_fn: Any,
+    preparer_fn: Any,
+    zones_gdf: gpd.GeoDataFrame,
+    label: str,
+) -> tuple[gpd.GeoDataFrame, str]:
+    """Safely load and clean a store or candidate overlay layer without raising UI exceptions."""
+    if not file_path.exists():
+        return preparer_fn(gpd.GeoDataFrame(), zones_gdf=zones_gdf), f"{label} file ({file_path.name}) not found."
+    try:
+        raw_gdf = loader_fn(file_path, as_gdf=True, crs=CRS_GEOGRAPHIC)
+    except Exception as exc:
+        return preparer_fn(gpd.GeoDataFrame(), zones_gdf=zones_gdf), f"Could not load {file_path.name}: {exc}"
+
+    if raw_gdf.empty:
+        return preparer_fn(raw_gdf, zones_gdf=zones_gdf), f"{file_path.name} is empty or contains no valid coordinates."
+
+    prepared = preparer_fn(raw_gdf, zones_gdf=zones_gdf)
+    if prepared.empty:
+        return prepared, f"{file_path.name} has no valid point geometries."
+    return prepared, ""
+
+
 @st.cache_data(show_spinner=False)
 def load_base_geospatial_bundle(data_dir: Path = SAMPLE_DATA_DIR) -> dict[str, Any]:
     """Load and cache cleaned EPSG:4326 zones and hourly footfall aggregates."""
@@ -664,7 +695,7 @@ def load_base_geospatial_bundle(data_dir: Path = SAMPLE_DATA_DIR) -> dict[str, A
     candidate_count = int(status["candidate_sites"]["rows"]) if status["candidate_sites"]["available"] else 0
 
     hourly_df = pd.DataFrame()
-    matched_points_meta = pd.DataFrame(columns=["zone_type", "date", "hour", "device_id"])
+    matched_points_meta = pd.DataFrame(columns=["zone_id", "zone_type", "date", "hour", "device_id"])
     join_summary: dict[str, int] = {"total_points": 0, "matched_points": 0, "unmatched_points": 0}
     has_mobility = False
     mobility_note = ""
@@ -683,6 +714,11 @@ def load_base_geospatial_bundle(data_dir: Path = SAMPLE_DATA_DIR) -> dict[str, A
                 matched = join_res.matched_points
                 if not matched.empty:
                     meta = pd.DataFrame(index=matched.index)
+                    meta["zone_id"] = (
+                        matched["zone_id"].astype(str)
+                        if "zone_id" in matched.columns
+                        else ""
+                    )
                     meta["zone_type"] = (
                         matched["zone_type"].fillna("unknown").astype(str).str.strip().str.lower()
                         if "zone_type" in matched.columns
@@ -717,6 +753,22 @@ def load_base_geospatial_bundle(data_dir: Path = SAMPLE_DATA_DIR) -> dict[str, A
         sorted(hourly_df["date"].astype(str).unique().tolist()) if not hourly_df.empty else []
     )
 
+    stores_overlay_gdf, stores_note = _safe_load_overlay_layer(
+        data_dir / "stores.csv",
+        load_stores,
+        prepare_store_overlay_data,
+        clean_zones,
+        "Existing stores",
+    )
+    candidates_overlay_gdf, candidates_note = _safe_load_overlay_layer(
+        data_dir / "candidate_sites.csv",
+        load_candidate_sites,
+        prepare_candidate_overlay_data,
+        clean_zones,
+        "Candidate sites",
+    )
+    overlay_notes = [note for note in (stores_note, candidates_note) if note]
+
     return {
         "ok": True,
         "message": mobility_note,
@@ -726,8 +778,11 @@ def load_base_geospatial_bundle(data_dir: Path = SAMPLE_DATA_DIR) -> dict[str, A
         "matched_points_meta": matched_points_meta,
         "join_summary": join_summary,
         "has_mobility": has_mobility,
-        "store_count": stores_count,
-        "candidate_count": candidate_count,
+        "store_count": int(len(stores_overlay_gdf)) if not stores_overlay_gdf.empty else stores_count,
+        "candidate_count": int(len(candidates_overlay_gdf)) if not candidates_overlay_gdf.empty else candidate_count,
+        "stores_overlay_gdf": stores_overlay_gdf,
+        "candidates_overlay_gdf": candidates_overlay_gdf,
+        "overlay_notes": overlay_notes,
         "available_zone_types": available_zone_types,
         "available_dates": available_dates,
     }
@@ -943,6 +998,9 @@ def apply_geopulse_filters(
         "zone_summary_df": zone_summary_df,
         "zone_type_df": zone_type_df,
         "zone_map_gdf": zone_map_gdf,
+        "filtered_zones_gdf": filtered_zones_gdf,
+        "filtered_hourly_df": filtered_hourly_df,
+        "filtered_points_meta": filtered_meta,
         "kpis": kpis,
         "insights": insights,
         "filter_signature": filter_sig,
@@ -1310,5 +1368,94 @@ def build_hourly_traffic_figure(
         xaxis=dict(showgrid=False, linecolor="#E2E8F0", type="category"),
         yaxis=dict(showgrid=True, gridcolor="#EEF2F7", zeroline=False, rangemode="tozero"),
         showlegend=False,
+    )
+    return fig
+
+
+_COMPARISON_PALETTE = [
+    "#2563EB",
+    "#14B8A6",
+    "#D97706",
+    "#7C3AED",
+    "#16A34A",
+    "#DC2626",
+    "#0EA5E9",
+    "#64748B",
+]
+
+
+def build_zone_comparison_hourly_figure(hourly_comp_df: pd.DataFrame) -> go.Figure:
+    """Build a multi-zone Plotly hourly comparison line chart across hours in scope."""
+    fig = go.Figure()
+    for idx, (zid, group) in enumerate(hourly_comp_df.groupby("zone_id", sort=False)):
+        color = _COMPARISON_PALETTE[idx % len(_COMPARISON_PALETTE)]
+        label = f"{zid} · {group.iloc[0]['zone_name']}"
+        fig.add_trace(
+            go.Scatter(
+                x=group["hour_label"],
+                y=group["total_observations"],
+                mode="lines+markers",
+                name=label,
+                line=dict(color=color, width=2.4),
+                marker=dict(size=6, color=color, line=dict(width=1, color="#FFFFFF")),
+                hovertemplate=f"<b>{html.escape(label)}</b><br>%{{x}}: <b>%{{y:,}}</b> pings<extra></extra>",
+            )
+        )
+
+    fig.update_layout(
+        height=330,
+        margin=dict(l=8, r=12, t=16, b=8),
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
+        font=dict(color="#64748B", size=11),
+        xaxis=dict(showgrid=False, linecolor="#E2E8F0", type="category"),
+        yaxis=dict(showgrid=True, gridcolor="#EEF2F7", zeroline=False, rangemode="tozero"),
+        hovermode="x unified",
+        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0),
+    )
+    return fig
+
+
+def build_zone_comparison_daily_figure(daily_comp_df: pd.DataFrame) -> go.Figure:
+    """Build a multi-zone Plotly daily totals comparison chart across filtered dates."""
+    fig = go.Figure()
+    unique_dates = daily_comp_df["date"].nunique() if not daily_comp_df.empty else 0
+
+    for idx, (zid, group) in enumerate(daily_comp_df.groupby("zone_id", sort=False)):
+        color = _COMPARISON_PALETTE[idx % len(_COMPARISON_PALETTE)]
+        label = f"{zid} · {group.iloc[0]['zone_name']}"
+        if unique_dates <= 1:
+            fig.add_trace(
+                go.Bar(
+                    x=[label],
+                    y=group["daily_observations"],
+                    name=label,
+                    marker=dict(color=color),
+                    hovertemplate=f"<b>{html.escape(label)}</b><br>Daily pings: <b>%{{y:,}}</b><extra></extra>",
+                )
+            )
+        else:
+            fig.add_trace(
+                go.Scatter(
+                    x=group["date"].astype(str),
+                    y=group["daily_observations"],
+                    mode="lines+markers",
+                    name=label,
+                    line=dict(color=color, width=2.3),
+                    marker=dict(size=6, color=color),
+                    hovertemplate=f"<b>{html.escape(label)}</b><br>%{{x}}: <b>%{{y:,}}</b> pings<extra></extra>",
+                )
+            )
+
+    fig.update_layout(
+        height=330,
+        margin=dict(l=8, r=12, t=16, b=8),
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
+        font=dict(color="#64748B", size=11),
+        xaxis=dict(showgrid=False, linecolor="#E2E8F0", type="category"),
+        yaxis=dict(showgrid=True, gridcolor="#EEF2F7", zeroline=False, rangemode="tozero"),
+        hovermode="x unified",
+        legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0),
     )
     return fig

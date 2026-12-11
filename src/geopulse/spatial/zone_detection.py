@@ -21,6 +21,13 @@ ZONE_TYPE_COLORS: dict[str, str] = {
 }
 DEFAULT_ZONE_COLOR = "#64748b"
 
+STORE_TYPE_COLORS: dict[str, str] = {
+    "own": "#0f766e",
+    "competitor": "#e11d48",
+}
+DEFAULT_STORE_COLOR = "#475569"
+CANDIDATE_SITE_COLOR = "#f59e0b"
+
 
 def get_zone_color(zone_type: object) -> str:
     """Return consistent hex color for a zone_type with fallback for unknown values."""
@@ -30,6 +37,16 @@ def get_zone_color(zone_type: object) -> str:
     if not normalized:
         return DEFAULT_ZONE_COLOR
     return ZONE_TYPE_COLORS.get(normalized, DEFAULT_ZONE_COLOR)
+
+
+def get_store_color(store_type: object) -> str:
+    """Return consistent hex color for an existing store_type (own vs competitor)."""
+    if store_type is None or pd.isna(store_type):
+        return DEFAULT_STORE_COLOR
+    normalized = str(store_type).strip().lower()
+    if not normalized:
+        return DEFAULT_STORE_COLOR
+    return STORE_TYPE_COLORS.get(normalized, DEFAULT_STORE_COLOR)
 
 
 def ensure_crs(

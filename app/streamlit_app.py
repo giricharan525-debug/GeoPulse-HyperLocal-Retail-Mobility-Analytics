@@ -156,7 +156,7 @@ with nav_col:
             pill_tone="green",
         )
         st.page_link("pages/1_Zone_Map.py", label="Zone Map — Interactive Polygon Explorer (Live)", icon="🗺️")
-        st.page_link("pages/2_Footfall_Analytics.py", label="Footfall Analytics — Hourly Demand View", icon="📈")
+        st.page_link("pages/2_Footfall_Analytics.py", label="Footfall Analytics — Hourly Demand & Zone Comparison", icon="📈")
         st.page_link("pages/3_Site_Recommendations.py", label="Site Recommendations — Suitability & Overlap (Days 22–25)", icon="🏬")
         st.caption(
             "KPI metrics distinguish raw observation pings from distinct anonymized devices and "

@@ -224,6 +224,91 @@ def test_day18_overview_kpis_distinguish_pings_and_devices_and_uniform_hours() -
     assert len(at.info) >= 1
 
 
+def test_day19_zone_comparison_renders_and_handles_edge_cases() -> None:
+    at = AppTest.from_file(str(APP_DIR / "pages" / "2_Footfall_Analytics.py"), default_timeout=20)
+    at.run()
+    assert not at.exception
+    assert len(at.dataframe) == 1
+    assert len(at.dataframe[0].value) == 3  # Z001, Z002, Z003 default active comparison
+
+    # Compare an active zone (Z001) with a zero-traffic zone (Z005)
+    at.multiselect[0].set_value(["Z001", "Z005"]).run()
+    assert not at.exception
+    assert len(at.dataframe) == 1
+    comp_df = at.dataframe[0].value.set_index("Zone ID")
+    assert list(comp_df.index) == ["Z001", "Z005"]
+    assert comp_df.loc["Z005", "Total Observations"] == 0
+    assert comp_df.loc["Z005", "Peak Time"] == "No traffic"
+
+    # Selecting fewer than 2 zones shows guidance prompt cleanly without crashing
+    at.multiselect[0].set_value(["Z001"]).run()
+    assert not at.exception
+    assert len(at.dataframe) == 0
+    assert len(at.info) >= 1
+
+
+def test_day20_store_and_candidate_overlays_load_and_switch_cleanly(tmp_path: Path) -> None:
+    import json
+    from shapely.geometry import Polygon, mapping
+
+    # Missing stores/candidates in a zones-only directory must produce helpful notes without crashing
+    zones_only = tmp_path / "zones_only_overlay"
+    zones_only.mkdir()
+    poly = Polygon([(77.20, 28.60), (77.21, 28.60), (77.21, 28.61), (77.20, 28.61), (77.20, 28.60)])
+    geojson = {
+        "type": "FeatureCollection",
+        "features": [
+            {
+                "type": "Feature",
+                "properties": {"zone_id": "Z1", "zone_name": "Test Zone", "zone_type": "commercial"},
+                "geometry": mapping(poly),
+            }
+        ],
+    }
+    (zones_only / "zones.geojson").write_text(json.dumps(geojson), encoding="utf-8")
+    load_base_geospatial_bundle.clear()
+    partial_bundle = load_base_geospatial_bundle(zones_only)
+    assert partial_bundle["ok"]
+    assert partial_bundle["stores_overlay_gdf"].empty
+    assert partial_bundle["candidates_overlay_gdf"].empty
+    assert len(partial_bundle["overlay_notes"]) == 2
+
+    # Full Delhi bundle exposes 150 stores (30 own, 120 competitor) and 8 candidate sites
+    load_base_geospatial_bundle.clear()
+    bundle = load_base_geospatial_bundle()
+    assert len(bundle["stores_overlay_gdf"]) == 150
+    assert len(bundle["candidates_overlay_gdf"]) == 8
+
+    # Zone Map switches inspector table between Zone Details, Candidate Sites, and Existing Stores
+    at = AppTest.from_file(str(APP_DIR / "pages" / "1_Zone_Map.py"), default_timeout=20)
+    at.run()
+    assert not at.exception
+    assert len(at.dataframe) == 1
+    assert len(at.dataframe[0].value) == 8
+
+    at.radio[0].set_value("Candidate Sites").run()
+    assert not at.exception
+    assert len(at.dataframe) == 1
+    assert len(at.dataframe[0].value) == 8
+    assert "Candidate ID" in at.dataframe[0].value.columns
+
+    # Filtering Zone Type to residential keeps all 8 candidates visible by default, or clips to C008 if opted in
+    at.sidebar.multiselect[0].set_value(["residential"]).run()
+    assert not at.exception
+    assert len(at.dataframe[0].value) == 8
+    at.checkbox[3].set_value(True).run()  # Clip stores & candidates to selected Zone Types
+    assert not at.exception
+    assert list(at.dataframe[0].value["Candidate ID"]) == ["C008"]
+
+    # Switch to Existing Stores and filter to Own Only -> 30 own stores across Delhi
+    at.checkbox[3].set_value(False).run()
+    at.radio[0].set_value("Existing Stores").run()
+    at.selectbox[0].set_value("Own Only").run()
+    assert not at.exception
+    assert len(at.dataframe[0].value) == 30
+    assert set(at.dataframe[0].value["Store Type"]) == {"own"}
+
+
 
 
 

@@ -7,13 +7,21 @@ import pytest
 from shapely.geometry import Point, Polygon
 
 from geopulse.config import CRS_GEOGRAPHIC, CRS_PROJECTED
-from geopulse.spatial.spatial_join import assign_points_to_zones
+from geopulse.spatial.spatial_join import (
+    assign_points_to_zones,
+    prepare_candidate_overlay_data,
+    prepare_store_overlay_data,
+)
 from geopulse.spatial.zone_detection import (
+    CANDIDATE_SITE_COLOR,
+    DEFAULT_STORE_COLOR,
     DEFAULT_ZONE_COLOR,
+    STORE_TYPE_COLORS,
     ZONE_TYPE_COLORS,
     compute_zone_areas_km2,
     ensure_crs,
     filter_zones_by_type,
+    get_store_color,
     get_zone_color,
     inspect_and_fix_geometries,
     prepare_zone_map_data,
@@ -169,3 +177,56 @@ def test_zone_colors_and_prepare_zone_map_data() -> None:
 
     empty_map = prepare_zone_map_data(zones.iloc[0:0].copy())
     assert empty_map.empty
+
+
+def test_prepare_store_and_candidate_overlay_data_handles_zones_invalid_and_empty() -> None:
+    import pandas as pd
+
+    zones = _sample_two_adjacent_zones()
+
+    stores = gpd.GeoDataFrame(
+        {
+            "store_id": ["S1", "S2", "S_OUT", "S_BAD"],
+            "store_name": ["Own Inside", "Comp Outside", "Outside", "Empty Geom"],
+            "store_type": ["Own", "competitor", None, "own"],
+        },
+        geometry=[
+            Point(77.205, 28.605),  # inside Z1
+            Point(77.215, 28.605),  # inside Z2
+            Point(77.300, 28.700),  # outside zones
+            None,                   # invalid null geometry dropped cleanly
+        ],
+        crs=CRS_GEOGRAPHIC,
+    )
+    stores_prep = prepare_store_overlay_data(stores, zones_gdf=zones).set_index("store_id")
+    assert list(stores_prep.index) == ["S1", "S2", "S_OUT"]
+    assert stores_prep.loc["S1", "store_color"] == STORE_TYPE_COLORS["own"]
+    assert stores_prep.loc["S2", "store_color"] == STORE_TYPE_COLORS["competitor"]
+    assert stores_prep.loc["S_OUT", "store_color"] == DEFAULT_STORE_COLOR
+    assert stores_prep.loc["S1", "zone_id"] == "Z1"
+    assert pd.isna(stores_prep.loc["S_OUT", "zone_id"])
+    assert stores_prep.loc["S_OUT", "zone_name"] == "Outside defined zones"
+
+    candidates = gpd.GeoDataFrame(
+        {
+            "candidate_id": ["C1", "C2"],
+            "candidate_name": ["Site One", "Site Outside"],
+            "area_name": ["Central", "Edge"],
+            "estimated_monthly_rent_inr": ["250000", "bad"],
+        },
+        geometry=[Point(77.205, 28.605), Point(77.300, 28.700)],
+        crs=CRS_GEOGRAPHIC,
+    )
+    cand_prep = prepare_candidate_overlay_data(candidates, zones_gdf=zones).set_index("candidate_id")
+    assert list(cand_prep.index) == ["C1", "C2"]
+    assert cand_prep.loc["C1", "candidate_color"] == CANDIDATE_SITE_COLOR
+    assert cand_prep.loc["C1", "zone_id"] == "Z1"
+    assert float(cand_prep.loc["C1", "estimated_monthly_rent_inr"]) == 250000.0
+    assert pd.isna(cand_prep.loc["C2", "estimated_monthly_rent_inr"])
+    assert cand_prep.loc["C2", "zone_name"] == "Outside defined zones"
+
+    assert prepare_store_overlay_data(stores.iloc[0:0].copy(), zones_gdf=zones).empty
+    assert prepare_candidate_overlay_data(candidates.iloc[0:0].copy(), zones_gdf=zones).empty
+    assert get_store_color("own") == STORE_TYPE_COLORS["own"]
+    assert get_store_color(None) == DEFAULT_STORE_COLOR
+

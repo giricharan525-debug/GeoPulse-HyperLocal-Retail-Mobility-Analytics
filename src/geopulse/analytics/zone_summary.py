@@ -450,3 +450,169 @@ def compute_dashboard_kpis(
         "busiest_zone_tied_names": busiest_zone_tied_names,
         **hour_stats,
     }
+
+
+def compare_zones(
+    hourly_df: pd.DataFrame,
+    zones_gdf: gpd.GeoDataFrame,
+    zone_ids: Iterable[str],
+    matched_points_df: pd.DataFrame | None = None,
+    hours: Iterable[int] | None = None,
+    hour_range: tuple[int, int] | None = None,
+) -> dict[str, Any]:
+    """Compare two or more selected zones across hourly traffic, daily totals, and peak times."""
+    selected_ids = list(dict.fromkeys(str(zid).strip() for zid in zone_ids if str(zid).strip()))
+    empty_table_cols = [
+        "zone_id",
+        "zone_name",
+        "zone_type",
+        "area_km2",
+        "total_observations",
+        "unique_devices",
+        "active_days",
+        "avg_daily_observations",
+        "avg_hourly_observations",
+        "observations_per_km2",
+        "peak_hour_label",
+        "peak_hour_observations",
+        "peak_pattern",
+    ]
+    if zones_gdf.empty or not selected_ids:
+        return {
+            "selected_zone_ids": selected_ids,
+            "has_enough_zones": False,
+            "comparison_table": pd.DataFrame(columns=empty_table_cols),
+            "hourly_comparison": pd.DataFrame(
+                columns=["zone_id", "zone_name", "zone_type", "hour", "hour_label", "total_observations"]
+            ),
+            "daily_comparison": pd.DataFrame(
+                columns=["zone_id", "zone_name", "zone_type", "date", "daily_observations"]
+            ),
+        }
+
+    sub_zones = zones_gdf.loc[zones_gdf["zone_id"].astype(str).isin(selected_ids)].copy()
+    ordered_ids = [zid for zid in selected_ids if zid in set(sub_zones["zone_id"].astype(str))]
+    if sub_zones.empty:
+        return {
+            "selected_zone_ids": [],
+            "has_enough_zones": False,
+            "comparison_table": pd.DataFrame(columns=empty_table_cols),
+            "hourly_comparison": pd.DataFrame(
+                columns=["zone_id", "zone_name", "zone_type", "hour", "hour_label", "total_observations"]
+            ),
+            "daily_comparison": pd.DataFrame(
+                columns=["zone_id", "zone_name", "zone_type", "date", "daily_observations"]
+            ),
+        }
+
+    sub_hourly = (
+        hourly_df.loc[hourly_df["zone_id"].astype(str).isin(ordered_ids)].copy()
+        if not hourly_df.empty and "zone_id" in hourly_df.columns
+        else pd.DataFrame(columns=hourly_df.columns)
+    )
+    summary_df = summarize_zones(sub_hourly, zones_gdf=sub_zones)
+
+    has_device_points = (
+        matched_points_df is not None
+        and not matched_points_df.empty
+        and {"zone_id", "device_id"}.issubset(matched_points_df.columns)
+    )
+    if has_device_points:
+        dev_counts = (
+            matched_points_df.loc[matched_points_df["zone_id"].astype(str).isin(ordered_ids)]
+            .groupby("zone_id", dropna=False)["device_id"]
+            .nunique()
+            .to_dict()
+        )
+    else:
+        dev_counts = {}
+
+    table_rows: list[dict[str, Any]] = []
+    hourly_parts: list[pd.DataFrame] = []
+
+    for zid in ordered_ids:
+        z_row = summary_df.loc[summary_df["zone_id"].astype(str) == zid].iloc[0]
+        z_name = str(z_row["zone_name"])
+        z_type = str(z_row["zone_type"])
+        z_hourly = (
+            sub_hourly.loc[sub_hourly["zone_id"].astype(str) == zid]
+            if not sub_hourly.empty
+            else pd.DataFrame()
+        )
+
+        series_df = build_hourly_traffic_series(z_hourly, hours=hours, hour_range=hour_range)
+        series_df["zone_id"] = zid
+        series_df["zone_name"] = z_name
+        series_df["zone_type"] = z_type
+        hourly_parts.append(
+            series_df[["zone_id", "zone_name", "zone_type", "hour", "hour_label", "total_observations"]]
+        )
+
+        z_stats = _analyze_hourly_distribution(z_hourly)
+        if int(z_row["total_observations"]) == 0:
+            peak_pattern = "No traffic"
+        elif z_stats["hourly_is_flat"]:
+            peak_pattern = "Flat (all active hours tied)"
+        elif z_stats["hourly_is_near_uniform"]:
+            peak_pattern = f"Nearly uniform (+{z_stats['hourly_peak_lift_pct']:.1f}%)"
+        elif z_stats["peak_hour_tied"]:
+            peak_pattern = f"Tied peak ({len(z_stats['peak_hour_tied_hours'])} hours)"
+        else:
+            peak_pattern = f"Clear peak (+{z_stats['hourly_peak_lift_pct']:.1f}%)"
+
+        unique_devs: int | object = int(dev_counts.get(zid, 0)) if matched_points_df is not None else pd.NA
+        table_rows.append(
+            {
+                "zone_id": zid,
+                "zone_name": z_name,
+                "zone_type": z_type,
+                "area_km2": float(z_row.get("area_km2", 0.0)),
+                "total_observations": int(z_row["total_observations"]),
+                "unique_devices": unique_devs,
+                "active_days": int(z_row["active_days"]),
+                "avg_daily_observations": float(z_row["avg_daily_observations"]),
+                "avg_hourly_observations": float(z_row["avg_hourly_observations"]),
+                "observations_per_km2": float(z_row.get("observations_per_km2", 0.0)),
+                "peak_hour_label": z_stats["peak_hour_label"],
+                "peak_hour_observations": int(z_stats["peak_hour_observations"]),
+                "peak_pattern": peak_pattern,
+            }
+        )
+
+    hourly_comparison = (
+        pd.concat(hourly_parts, ignore_index=True)
+        if hourly_parts
+        else pd.DataFrame(
+            columns=["zone_id", "zone_name", "zone_type", "hour", "hour_label", "total_observations"]
+        )
+    )
+
+    daily_raw = summarize_daily_footfall(sub_hourly)
+    if not daily_raw.empty:
+        all_dates = sorted(daily_raw["date"].astype(str).unique().tolist())
+        daily_parts: list[pd.DataFrame] = []
+        for zid in ordered_ids:
+            z_row = summary_df.loc[summary_df["zone_id"].astype(str) == zid].iloc[0]
+            base_d = pd.DataFrame({"date": all_dates})
+            z_d = daily_raw.loc[daily_raw["zone_id"].astype(str) == zid, ["date", "daily_observations"]]
+            merged_d = base_d.merge(z_d, on="date", how="left").fillna({"daily_observations": 0})
+            merged_d["daily_observations"] = merged_d["daily_observations"].astype(int)
+            merged_d["zone_id"] = zid
+            merged_d["zone_name"] = str(z_row["zone_name"])
+            merged_d["zone_type"] = str(z_row["zone_type"])
+            daily_parts.append(
+                merged_d[["zone_id", "zone_name", "zone_type", "date", "daily_observations"]]
+            )
+        daily_comparison = pd.concat(daily_parts, ignore_index=True)
+    else:
+        daily_comparison = pd.DataFrame(
+            columns=["zone_id", "zone_name", "zone_type", "date", "daily_observations"]
+        )
+
+    return {
+        "selected_zone_ids": ordered_ids,
+        "has_enough_zones": len(ordered_ids) >= 2,
+        "comparison_table": pd.DataFrame(table_rows),
+        "hourly_comparison": hourly_comparison,
+        "daily_comparison": daily_comparison,
+    }
