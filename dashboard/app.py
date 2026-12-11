@@ -1,10 +1,10 @@
 
 # ==========================================================
 # GEOPULSE - WEEK 4
-# KPI CARDS AND DATE FILTER
+# DAY 24: INTERACTIVE CHARTS AND FILTERS
 # ==========================================================
 
-# 1. IMPORT REQUIRED LIBRARIES
+# 1. IMPORT LIBRARIES
 import streamlit as st
 import pandas as pd
 from pathlib import Path
@@ -20,7 +20,7 @@ st.set_page_config(
 )
 
 # ==========================================================
-# 3. PROJECT TITLE AND DESCRIPTION
+# 3. PROJECT TITLE
 # ==========================================================
 
 st.title("📍 GeoPulse")
@@ -38,7 +38,7 @@ patterns and hourly device observations.
 st.divider()
 
 # ==========================================================
-# 4. DEFINE DATASET PATHS
+# 4. DATASET PATHS
 # ==========================================================
 
 BASE_DIR = Path(__file__).resolve().parents[1]
@@ -49,10 +49,7 @@ gps_file = DATA_PATH / "cleaned_delhi_gps_data.csv"
 
 store_file = DATA_PATH / "store_mapping_summary.csv"
 
-footfall_file = (
-    DATA_PATH /
-    "GeoPulse_Day13_Store_Hourly_Footfall.csv"
-)
+footfall_file = DATA_PATH / "GeoPulse_Day13_Store_Hourly_Footfall.csv"
 
 # ==========================================================
 # 5. LOAD DATASETS
@@ -66,36 +63,42 @@ try:
 
     footfall_df = pd.read_csv(footfall_file)
 
+    # Check required columns
+
+    required_columns = [
+        "Store_ID",
+        "Date",
+        "Hour",
+        "Unique_Devices"
+    ]
+
+    for col in required_columns:
+        if col not in footfall_df.columns:
+            raise ValueError(f"Missing column: {col}")
+
+    # Convert date column
+
+    footfall_df["Date"] = pd.to_datetime(
+        footfall_df["Date"],
+        errors="coerce"
+    )
+
+    footfall_df["Hour"] = pd.to_numeric(
+        footfall_df["Hour"],
+        errors="coerce"
+    )
+
+    footfall_df["Unique_Devices"] = pd.to_numeric(
+        footfall_df["Unique_Devices"],
+        errors="coerce"
+    )
+
+    footfall_df = footfall_df.dropna(
+        subset=required_columns
+    )
+
     # ======================================================
-    # 6. CHECK REQUIRED COLUMNS
-    # ======================================================
-
-    required_gps = ["DeviceID"]
-
-    required_stores = ["Store_ID"]
-
-    required_footfall = ["Date", "Unique_Devices"]
-
-    for column in required_gps:
-        if column not in gps_df.columns:
-            raise ValueError(
-                f"GPS dataset missing column: {column}"
-            )
-
-    for column in required_stores:
-        if column not in stores_df.columns:
-            raise ValueError(
-                f"Store dataset missing column: {column}"
-            )
-
-    for column in required_footfall:
-        if column not in footfall_df.columns:
-            raise ValueError(
-                f"Hourly footfall dataset missing column: {column}"
-            )
-
-    # ======================================================
-    # 7. CALCULATE BASIC KPIs
+    # 6. CALCULATE KPIs
     # ======================================================
 
     total_gps_records = len(gps_df)
@@ -105,38 +108,60 @@ try:
     total_devices = gps_df["DeviceID"].nunique()
 
     # ======================================================
-    # 8. PREPARE DATE FILTER
+    # 7. DASHBOARD FILTERS
     # ======================================================
 
-    footfall_df["Date"] = pd.to_datetime(
-        footfall_df["Date"],
-        errors="coerce"
-    )
-
-    footfall_df = footfall_df.dropna(
-        subset=["Date"]
-    )
-
-    if footfall_df.empty:
-        raise ValueError(
-            "No valid dates found in hourly footfall dataset."
-        )
+    st.header("🎛️ Dashboard Filters")
 
     min_date = footfall_df["Date"].min().date()
-
     max_date = footfall_df["Date"].max().date()
 
-    st.header("📊 Dashboard Filters")
+    col1, col2, col3 = st.columns(3)
 
-    selected_dates = st.date_input(
-        "Select Date Range",
-        value=(min_date, max_date),
-        min_value=min_date,
-        max_value=max_date
-    )
+    # Date Filter
+
+    with col1:
+
+        selected_dates = st.date_input(
+            "📅 Select Date Range",
+            value=(min_date, max_date),
+            min_value=min_date,
+            max_value=max_date
+        )
+
+    # Store Filter
+
+    with col2:
+
+        available_stores = sorted(
+            footfall_df["Store_ID"].unique().tolist()
+        )
+
+        selected_stores = st.multiselect(
+            "🏬 Select Stores",
+            options=available_stores,
+            default=available_stores,
+            help="Select one or more stores."
+        )
+
+    # Hour Filter
+
+    with col3:
+
+        min_hour = int(footfall_df["Hour"].min())
+        max_hour = int(footfall_df["Hour"].max())
+
+        selected_hours = st.slider(
+            "🕒 Select Hour Range",
+            min_value=min_hour,
+            max_value=max_hour,
+            value=(min_hour, max_hour)
+        )
+
+    st.divider()
 
     # ======================================================
-    # 9. FILTER SELECTED PERIOD
+    # 8. APPLY ALL FILTERS
     # ======================================================
 
     if len(selected_dates) == 2:
@@ -144,21 +169,22 @@ try:
         start_date, end_date = selected_dates
 
         filtered_footfall = footfall_df[
-            footfall_df["Date"].dt.date.between(
-                start_date,
-                end_date
-            )
-        ]
+            (footfall_df["Date"].dt.date >= start_date) &
+            (footfall_df["Date"].dt.date <= end_date) &
+            (footfall_df["Store_ID"].isin(selected_stores)) &
+            (footfall_df["Hour"].between(
+                selected_hours[0],
+                selected_hours[1]
+            ))
+        ].copy()
+
+        # ==================================================
+        # 9. SELECTED PERIOD KPI
+        # ==================================================
 
         selected_period_footfall = int(
             filtered_footfall["Unique_Devices"].sum()
         )
-
-        # ==================================================
-        # 10. DISPLAY KPI CARDS
-        # ==================================================
-
-        st.divider()
 
         st.header("📈 Key Performance Indicators")
 
@@ -184,17 +210,91 @@ try:
 
         with col4:
             st.metric(
-                "Selected Period Footfall",
+                "Filtered Footfall",
                 f"{selected_period_footfall:,}"
             )
 
         st.caption(
-            "Selected-period footfall is the sum of hourly "
+            "Footfall represents the sum of hourly "
             "unique-device observations, not distinct customers."
         )
 
+        st.divider()
+
         # ==================================================
-        # 11. DATASET INFORMATION
+        # 10. STORE-WISE FOOTFALL CHART
+        # ==================================================
+
+        st.header("🏬 Store-Wise Footfall Analysis")
+
+        if not filtered_footfall.empty:
+
+            store_footfall = (
+                filtered_footfall
+                .groupby("Store_ID")["Unique_Devices"]
+                .sum()
+                .sort_values(ascending=False)
+            )
+
+            st.bar_chart(
+                store_footfall,
+                x_label="Store ID",
+                y_label="Footfall Observations"
+            )
+
+        else:
+            st.warning(
+                "No store data available for selected filters."
+            )
+
+        st.divider()
+
+        # ==================================================
+        # 11. HOURLY FOOTFALL CHART
+        # ==================================================
+
+        st.header("🕒 Hourly Footfall Analysis")
+
+        if not filtered_footfall.empty:
+
+            hourly_footfall = (
+                filtered_footfall
+                .groupby("Hour")["Unique_Devices"]
+                .sum()
+                .sort_index()
+            )
+
+            st.line_chart(
+                hourly_footfall,
+                x_label="Hour of Day",
+                y_label="Footfall Observations"
+            )
+
+        else:
+            st.warning(
+                "No hourly data available for selected filters."
+            )
+
+        st.divider()
+
+        # ==================================================
+        # 12. FILTERED DATA TABLE
+        # ==================================================
+
+        st.header("📋 Filtered Footfall Data")
+
+        st.dataframe(
+            filtered_footfall,
+            use_container_width=True
+        )
+
+        st.caption(
+            f"Showing {len(filtered_footfall):,} records "
+            "after applying selected filters."
+        )
+
+        # ==================================================
+        # 13. DATASET INFORMATION
         # ==================================================
 
         st.divider()
@@ -213,12 +313,10 @@ try:
 
         with info3:
             st.write("**Hourly Footfall Dataset**")
-            st.write(
-                f"Records: {len(footfall_df):,}"
-            )
+            st.write(f"Records: {len(footfall_df):,}")
 
         # ==================================================
-        # 12. PROJECT OVERVIEW
+        # 14. PROJECT OVERVIEW
         # ==================================================
 
         st.divider()
@@ -236,21 +334,24 @@ try:
         - Store catchment areas
         - Shared-device overlap
         - Location-based retail insights
+        - Interactive data visualization
         """)
 
         st.success(
-            "Day 23: KPI Dashboard Completed Successfully!"
+            "Day 24: Interactive Charts and Filters "
+            "Implemented Successfully!"
         )
+
+    else:
+
+        st.info("Please select a valid date range.")
 
 except FileNotFoundError as error:
 
-    st.error(
-        f"Dataset file not found: {error.filename}"
-    )
+    st.error(f"Dataset file not found: {error.filename}")
 
     st.info(
-        "Check that all three CSV files are saved "
-        "inside data/processed."
+        "Check that all required CSV files are inside data/processed."
     )
 
 except Exception as error:
