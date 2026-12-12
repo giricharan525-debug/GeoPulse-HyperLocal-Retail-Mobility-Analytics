@@ -1,0 +1,149 @@
+# GeoPulse — Candidate Site Suitability Scoring Methodology (Day 22)
+
+> **Guardrail Notice:** All sample datasets in `data/sample/` (Delhi: Connaught Place, Karol Bagh, Lajpat Nagar) are **synthetic/simulated** for prototyping. Suitability weights and thresholds defined here are **transparent, configurable starting points** for decision support—not scientifically validated predictors of store revenue or profit.
+
+---
+
+## 1. Purpose & Spatial Reference Standard
+
+GeoPulse scores proposed retail candidate locations (`candidate_sites.csv`) using an explainable weighted linear model across **five interpretable factors** normalized to a `0–100` scale.
+
+- **Coordinate Reference Systems (CRS):**
+  - Storage and map rendering use **WGS 84 (`EPSG:4326`)**.
+  - All distance, buffer, and polygon-area calculations reproject first to **WGS 84 / UTM Zone 43N (`EPSG:32643`)** in meters so proximity thresholds are metric and accurate for Delhi.
+- **No Unverified Claims:**
+  - `mobility_points.csv` observations measure **GPS observation ping density**, not verified store visits or customer purchases.
+  - Proximity or shared-zone overlap with existing stores is a **catchment overlap risk proxy**, never proof of sales cannibalization.
+
+---
+
+## 2. Suitability Formula & Configurable Weights
+
+Each candidate site receives five factor scores $S_i \in [0, 100]$. Default weights match `DEFAULT_SCORING_WEIGHTS` in [`src/geopulse/config.py`](src/geopulse/config.py):
+
+| Factor Key | Factor Name | Default Weight | Core Question | Source Dataset / Module |
+| :--- | :--- | :---: | :--- | :--- |
+| `zone_suitability` | Zone suitability | **30%** (`0.30`) | Does the polygon land-use class fit retail expansion? | `zones.geojson` via `assign_points_to_zones()` |
+| `footfall_level` | Footfall level | **30%** (`0.30`) | How strong is observed mobility ping activity in the zone? | `summarize_zones()` (`total_observations` / `avg_daily_observations`) |
+| `own_store_distance` | Distance from own stores | **20%** (`0.20`) | Is the site far enough from existing brand outlets to avoid direct overlap? | `stores.csv` (`store_type == "own"`) in `EPSG:32643` |
+| `competitor_context` | Competitor context | **10%** (`0.10`) | How crowded is the nearby competitive landscape? | `stores.csv` (`store_type == "competitor"`) in `EPSG:32643` |
+| `rent_cost` | Rent / operating cost | **10%** (`0.10`) | Is estimated monthly rent commercially competitive vs. peer sites? | `candidate_sites.csv` (`estimated_monthly_rent_inr`) |
+
+### Base Weighted Formula (All Factors Available)
+
+$$
+\text{Total Score} = 0.30\,S_{\text{zone}} + 0.30\,S_{\text{footfall}} + 0.20\,S_{\text{own}} + 0.10\,S_{\text{comp}} + 0.10\,S_{\text{rent}}
+$$
+
+- All weights $w_i \ge 0$ are user-adjustable in the dashboard/config and normalized so $\sum w_i = 1.0$.
+- Output scores lie on `[0, 100]`, always accompanied by per-factor raw values, normalized `0–100` factor scores, weighted contributions, and any missing-factor notices.
+
+---
+
+## 3. Factor Normalization Rules (`0–100`)
+
+Every input factor is normalized to `[0, 100]` **before** applying weights so different units (categories, ping counts, meters, INR/month) combine transparently without scale distortion.
+
+### 3.1 Zone Suitability ($S_{\text{zone}}$, default 30%)
+
+Assigned by spatially joining each candidate point (`EPSG:4326`) against `zones.geojson` (`predicate="intersects"`):
+
+| Intersecting `zone_type` | Baseline Normalized Score | Rationale |
+| :--- | :---: | :--- |
+| `commercial` | `95` | Primary retail hub zoning (`Z001`, `Z002`) |
+| `mixed-use` | `80` | Strong commercial + residential foot-traffic mix (`Z003`, `Z004`) |
+| `residential` | `45` | Neighborhood convenience potential, lower general retail pull (`Z005`, `Z006`) |
+| `industrial` | `20` | Limited walk-in consumer retail suitability (`Z007`, `Z008`) |
+| `outside` / `unknown` | **Missing** | Candidate falls outside defined zone polygons or lacks a valid `zone_type` |
+
+*(Baseline category scores are configurable parameters so planners can adapt them to specific store formats.)*
+
+### 3.2 Footfall Level ($S_{\text{footfall}}$, default 30%)
+
+Uses observed synthetic traffic in the candidate's intersecting zone (e.g., zone `avg_daily_observations` or `total_observations` from `summarize_zones()`):
+
+- **Peer Min–Max Scaling:** Given values $x$ across the candidate/zone evaluation scope with minimum $x_{\min}$ and maximum $x_{\max}$:
+  $$
+  S_{\text{footfall}} =
+  \begin{cases}
+  0.0 & \text{if } x_{\max} = 0 \text{ (all zones zero-traffic)} \\
+  50.0 & \text{if } x_{\max} = x_{\min} > 0 \text{ (identical non-zero traffic)} \\
+  100 \times \dfrac{x - x_{\min}}{x_{\max} - x_{\min}} & \text{otherwise}
+  \end{cases}
+  $$
+- **Zero-Traffic Zones (`Z004`–`Z008`):** A site inside a defined zero-traffic zone (`C007` in `Z004`, `C008` in `Z006` in sample data) explicitly receives $S_{\text{footfall}} = 0.0$ rather than dropping the site or failing normalization.
+- **Outside Polygon:** If the candidate does not intersect any zone polygon (`zone_id` is `NA`), `footfall_level` is marked **missing** rather than assumed to be `0`.
+
+### 3.3 Distance from Own Stores ($S_{\text{own}}$, default 20%)
+
+Computed in **`EPSG:32643`** as Euclidean distance $d_{\text{own}}$ (in meters) to the nearest existing store where `store_type == "own"`:
+
+- **Illustrative Catchment Thresholds:**
+  - **High-overlap zone ($d_{\text{own}} < 300\text{ m}$):** $S_{\text{own}} = 30 \times \dfrac{d_{\text{own}}}{300}$ (scores `0` to `30`)
+  - **Transition buffer ($300\text{ m} \le d_{\text{own}} < 1{,}000\text{ m}$):** $S_{\text{own}} = 30 + 70 \times \dfrac{d_{\text{own}} - 300}{700}$ (linearly ramps `30` to `100`)
+  - **Low-overlap zone ($d_{\text{own}} \ge 1{,}000\text{ m}$):** $S_{\text{own}} = 100$
+- If no `own` stores exist in `stores.csv`, `own_store_distance` is marked **missing**.
+
+### 3.4 Competitor Context ($S_{\text{comp}}$, default 10%)
+
+Computed in **`EPSG:32643`** from existing stores where `store_type == "competitor"` within a `500 m` trade-area radius ($n_{\text{comp},500}$):
+
+- **Baseline Saturation Scaling:** Using an illustrative saturation cap $N_{\text{cap}} = 20$ (or `max(observed_count, 1)` when larger):
+  $$
+  S_{\text{comp}} = 100 \times \max\left(0,\; 1 - \dfrac{n_{\text{comp},500}}{N_{\text{cap}}}\right)
+  $$
+  - `0` competitors within `500 m` $\rightarrow$ `100.0` (uncontested local catchment)
+  - `>= 20` competitors within `500 m` $\rightarrow$ `0.0` (heavily saturated cluster)
+- If no `competitor` stores exist in `stores.csv`, `competitor_context` is marked **missing**.
+- *(Note: In some retail categories, modest competitor clustering signals proven foot-traffic demand; planners can adjust `competitor_context` weight to `0%` or modify the curve if clustering is desirable.)*
+
+### 3.5 Rent / Operating Cost ($S_{\text{rent}}$, default 10%)
+
+Uses `estimated_monthly_rent_inr` from `candidate_sites.csv` (`₹175,000`–`₹420,000/mo` in the Delhi sample):
+
+- **Inverse Min–Max Cost Normalization:** Lower monthly rent yields a higher affordability score:
+  $$
+  S_{\text{rent}} =
+  \begin{cases}
+  50.0 & \text{if } r_{\max} = r_{\min} \\
+  100 \times \dfrac{r_{\max} - r}{r_{\max} - r_{\min}} & \text{otherwise}
+  \end{cases}
+  $$
+- If `estimated_monthly_rent_inr` is `NaN`, missing, or $\le 0$, `rent_cost` is marked **missing**.
+
+---
+
+## 4. Explicit Missing-Factor Handling
+
+Missing inputs must **never** be silently filled with `0` (which artificially penalizes incomplete rows) or fabricated defaults. Let $\mathcal{A}$ be the set of available factors for a candidate and $\mathcal{M}$ be the missing factors:
+
+1. **Weight Renormalization (Default Exploratory Mode):**
+   - When $\sum_{i \in \mathcal{A}} w_i > 0$, renormalize active weights proportionally:
+     $$
+     \tilde{w}_i = \dfrac{w_i}{\sum_{j \in \mathcal{A}} w_j}, \qquad \text{Total Score} = \sum_{i \in \mathcal{A}} \tilde{w}_i \, S_i
+     $$
+   - Explicitly record:
+     - `missing_factors`: exact list of missing factor keys (e.g., `["rent_cost"]`)
+     - `available_weight_pct`: percentage of configured weight backed by observed factors (e.g., `90%`)
+     - `score_status`: `"Complete"` when $\mathcal{M} = \emptyset$, `"Partial (Renormalized)"` when $\mathcal{M} \ne \emptyset$ and $\sum_{i \in \mathcal{A}} w_i \ge 0.60$, or `"Low Coverage"` when $\sum_{i \in \mathcal{A}} w_i < 0.60$.
+2. **Strict Incomplete Mode (Optional Flag):**
+   - If strict completeness is required (or $\sum_{i \in \mathcal{A}} w_i = 0$), return `total_score = None` and mark the site `"Incomplete"` so partially documented locations cannot rank ahead of complete sites without review.
+
+---
+
+## 5. Methodological Caveats: Store Distance & Overlap vs. Sales Cannibalization
+
+Interpreting `own_store_distance` and nearby store overlap requires domain judgment—**distance alone is neither universally good nor universally bad**, and proximity does **not** prove lost sales:
+
+1. **Format Dependence:** High-frequency convenience formats (QSR, coffee kiosks, pharmacies) frequently operate profitably `300–500 m` apart in dense hubs, whereas destination retail (furniture, large-format apparel, hypermarkets) requires wider `1–3 km` spacing.
+2. **Urban Density & Physical Barriers:** Straight-line `EPSG:32643` radii ignore multi-lane highways, metro/rail corridors, ring roads, and walk-time friction across Delhi hubs (`Connaught Place`, `Karol Bagh`, `Lajpat Nagar`). Two sites `400 m` apart across a barrier may share little practical foot traffic.
+3. **Demand Overflow vs. Cannibalization:** High store proximity can coexist with unmet excess demand or multi-purpose trips. Conversely, true **sales cannibalization** measures net lost revenue/customers from an existing store after opening—which requires store-level POS transactions, customer loyalty IDs, or before/after A/B controls.
+4. **Proxy Labelling Requirement:** All distance/buffer/shared-zone overlap outputs implemented in Week 4 (Day 24–25) must remain explicitly labelled as **estimated overlap risk proxies**, not measured sales cannibalization.
+
+---
+
+## 6. Next Implementation Steps (Days 23–25)
+
+- **Day 23:** Implement `0–100` normalization, configurable weighted scoring, and missing-factor tracking inside `src/geopulse/recommendation/`.
+- **Day 24:** Add `EPSG:32643` store-distance and shared-zone/buffer overlap proxy calculations with explicit proxy explanations.
+- **Day 25:** Build the ranked recommendation table and score breakdown view in [`app/pages/3_Site_Recommendations.py`](app/pages/3_Site_Recommendations.py).
