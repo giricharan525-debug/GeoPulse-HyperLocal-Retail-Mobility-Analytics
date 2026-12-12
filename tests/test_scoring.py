@@ -1,0 +1,241 @@
+"""Tests for Day 23 0-100 candidate site suitability scoring and missing-factor handling."""
+
+from __future__ import annotations
+
+import geopandas as gpd
+import pandas as pd
+import pytest
+from shapely.geometry import Point, Polygon
+
+from geopulse.analytics.footfall import aggregate_hourly_footfall
+from geopulse.analytics.zone_summary import summarize_zones
+from geopulse.config import CRS_GEOGRAPHIC
+from geopulse.data.load_data import load_all_geospatial_data
+from geopulse.recommendation.scoring import (
+    normalize_scoring_weights,
+    score_candidate_sites,
+    score_competitor_density,
+    score_own_store_distance,
+)
+from geopulse.spatial.spatial_join import assign_points_to_zones
+
+
+def test_normalize_scoring_weights_and_factor_helpers() -> None:
+    defaults = normalize_scoring_weights()
+    assert pytest.approx(sum(defaults.values()), abs=1e-5) == 1.0
+
+    custom = normalize_scoring_weights(
+        {
+            "zone_suitability": 2.0,
+            "footfall_level": 2.0,
+            "own_store_distance": 1.0,
+            "competitor_context": 0.0,
+            "rent_cost": 0.0,
+        }
+    )
+    assert custom["zone_suitability"] == pytest.approx(0.4)
+    assert custom["footfall_level"] == pytest.approx(0.4)
+    assert custom["own_store_distance"] == pytest.approx(0.2)
+
+    with pytest.raises(ValueError, match="Unknown scoring weight keys"):
+        normalize_scoring_weights({"invalid_factor": 1.0})
+
+    with pytest.raises(ValueError, match="non-negative"):
+        normalize_scoring_weights({"zone_suitability": -0.1})
+
+    with pytest.raises(ValueError, match="must be positive"):
+        normalize_scoring_weights(
+            {
+                "zone_suitability": 0.0,
+                "footfall_level": 0.0,
+                "own_store_distance": 0.0,
+                "competitor_context": 0.0,
+                "rent_cost": 0.0,
+            }
+        )
+
+    assert score_own_store_distance(0.0) == 0.0
+    assert score_own_store_distance(150.0) == 15.0
+    assert score_own_store_distance(300.0) == 30.0
+    assert score_own_store_distance(650.0) == 65.0
+    assert score_own_store_distance(1200.0) == 100.0
+    assert score_own_store_distance(None) is None
+
+    assert score_competitor_density(0) == 100.0
+    assert score_competitor_density(10) == 50.0
+    assert score_competitor_density(25) == 0.0
+    assert score_competitor_density(None) is None
+
+
+def test_score_candidate_sites_normalizes_and_handles_missing_and_strict_mode() -> None:
+    zones_gdf = gpd.GeoDataFrame(
+        {
+            "zone_id": ["Z1", "Z2"],
+            "zone_name": ["Hub Commercial", "Quiet Residential"],
+            "zone_type": ["commercial", "residential"],
+        },
+        geometry=[
+            Polygon([(77.20, 28.60), (77.21, 28.60), (77.21, 28.61), (77.20, 28.61), (77.20, 28.60)]),
+            Polygon([(77.22, 28.60), (77.23, 28.60), (77.23, 28.61), (77.22, 28.61), (77.22, 28.60)]),
+        ],
+        crs=CRS_GEOGRAPHIC,
+    )
+    zone_summary_df = pd.DataFrame(
+        {
+            "zone_id": ["Z1", "Z2"],
+            "total_observations": [500, 0],
+            "avg_daily_observations": [50.0, 0.0],
+        }
+    )
+    stores_gdf = gpd.GeoDataFrame(
+        {
+            "store_id": ["S_OWN", "S_COMP"],
+            "store_type": ["own", "competitor"],
+        },
+        geometry=[
+            Point(77.2050, 28.6050),  # right at C1
+            Point(77.2055, 28.6050),  # ~49m from C1
+        ],
+        crs=CRS_GEOGRAPHIC,
+    )
+    candidates_gdf = gpd.GeoDataFrame(
+        {
+            "candidate_id": ["C1", "C2", "C3"],
+            "candidate_name": ["Commercial Complete", "Residential Missing Rent", "Outside Low Coverage"],
+            "area_name": ["Hub", "Quiet", "Exterior"],
+            "estimated_monthly_rent_inr": [200_000, None, 150_000],
+        },
+        geometry=[
+            Point(77.2050, 28.6050),  # inside Z1, 0m from own store, 1 competitor within 500m
+            Point(77.2250, 28.6050),  # inside Z2 (0 traffic), missing rent
+            Point(77.3000, 28.7000),  # outside zones -> zone & footfall missing (only 40% weight)
+        ],
+        crs=CRS_GEOGRAPHIC,
+    )
+
+    renorm = score_candidate_sites(
+        candidates_gdf,
+        zones_gdf=zones_gdf,
+        zone_summary_df=zone_summary_df,
+        stores_gdf=stores_gdf,
+        missing_mode="renormalize",
+    ).set_index("candidate_id")
+
+    assert renorm.loc["C1", "score_status"] == "Complete"
+    assert renorm.loc["C1", "available_weight_pct"] == 100.0
+    assert renorm.loc["C1", "missing_factor_count"] == 0
+    assert renorm.loc["C1", "zone_suitability_score"] == 95.0
+    assert renorm.loc["C1", "footfall_level_score"] == 100.0
+    assert renorm.loc["C1", "own_store_distance_score"] == 0.0  # 0m from S_OWN
+    assert renorm.loc["C1", "competitor_context_score"] == 95.0  # 1/20 saturated -> 95
+    assert renorm.loc["C1", "rent_cost_score"] == 0.0  # higher rent than C3
+
+    assert renorm.loc["C2", "score_status"] == "Partial (Renormalized)"
+    assert renorm.loc["C2", "available_weight_pct"] == 90.0
+    assert renorm.loc["C2", "missing_factors"] == ["rent_cost"]
+    assert renorm.loc["C2", "footfall_level_score"] == 0.0  # explicit zero-traffic zone
+    assert pd.isna(renorm.loc["C2", "rent_cost_score"])
+
+    assert renorm.loc["C3", "score_status"] == "Low Coverage"
+    assert renorm.loc["C3", "available_weight_pct"] == 40.0
+    assert set(renorm.loc["C3", "missing_factors"]) == {"zone_suitability", "footfall_level"}
+    assert isinstance(renorm.loc["C1", "factor_breakdown"], dict)
+
+    # Strict mode marks any candidate with missing factors Incomplete
+    strict = score_candidate_sites(
+        candidates_gdf,
+        zones_gdf=zones_gdf,
+        zone_summary_df=zone_summary_df,
+        stores_gdf=stores_gdf,
+        missing_mode="strict",
+    ).set_index("candidate_id")
+    assert strict.loc["C1", "score_status"] == "Complete"
+    assert pd.notna(strict.loc["C1", "total_score"])
+    assert strict.loc["C2", "score_status"] == "Incomplete"
+    assert pd.isna(strict.loc["C2", "total_score"])
+    assert strict.loc["C3", "score_status"] == "Incomplete"
+    assert pd.isna(strict.loc["C3", "total_score"])
+
+    # Empty candidates DataFrame preserves schema
+    empty_res = score_candidate_sites(candidates_gdf.iloc[0:0].copy(), zones_gdf=zones_gdf)
+    assert empty_res.empty
+    assert "total_score" in empty_res.columns
+    assert "factor_breakdown" in empty_res.columns
+
+
+def test_scoring_handles_invalid_inputs_constant_footfall_and_all_missing() -> None:
+    zones_gdf = gpd.GeoDataFrame(
+        {
+            "zone_id": ["Z1", "Z2"],
+            "zone_name": ["Zone 1", "Zone 2"],
+            "zone_type": ["commercial", "commercial"],
+        },
+        geometry=[
+            Polygon([(77.20, 28.60), (77.21, 28.60), (77.21, 28.61), (77.20, 28.61), (77.20, 28.60)]),
+            Polygon([(77.21, 28.60), (77.22, 28.60), (77.22, 28.61), (77.21, 28.61), (77.21, 28.60)]),
+        ],
+        crs=CRS_GEOGRAPHIC,
+    )
+    const_summary = pd.DataFrame({"zone_id": ["Z1", "Z2"], "total_observations": [250, 250]})
+    candidates = gpd.GeoDataFrame(
+        {
+            "candidate_id": ["C_OK1", "C_OK2", "C_BAD_GEOM"],
+            "candidate_name": ["Site 1", "Site 2", "Bad Geom"],
+            "estimated_monthly_rent_inr": [0, -5000, 100_000],  # <= 0 treated as missing
+        },
+        geometry=[Point(77.205, 28.605), Point(77.215, 28.605), None],
+        crs=CRS_GEOGRAPHIC,
+    )
+
+    res = score_candidate_sites(
+        candidates,
+        zones_gdf=zones_gdf,
+        zone_summary_df=const_summary,
+        stores_gdf=None,
+    ).set_index("candidate_id")
+    assert list(res.index) == ["C_OK1", "C_OK2"]
+    assert (res["footfall_level_score"] == 50.0).all()
+    assert res["rent_cost_score"].isna().all()
+    assert all("rent_cost" in mf for mf in res["missing_factors"])
+
+    # All factors missing -> Incomplete with NA total_score
+    all_missing = score_candidate_sites(
+        candidates.iloc[[0]].drop(columns=["estimated_monthly_rent_inr"]),
+        zones_gdf=None,
+        zone_summary_df=None,
+        stores_gdf=None,
+    )
+    assert all_missing.loc[0, "score_status"] == "Incomplete"
+    assert pd.isna(all_missing.loc[0, "total_score"])
+
+    with pytest.raises(ValueError, match="Unsupported missing_mode"):
+        score_candidate_sites(candidates.iloc[[0]], missing_mode="drop")
+
+    with pytest.raises(ValueError, match="high_clearance_m"):
+        score_own_store_distance(100.0, low_overlap_m=500.0, high_clearance_m=500.0)
+
+    with pytest.raises(ValueError, match="saturation_cap"):
+        score_competitor_density(3, saturation_cap=0)
+
+
+def test_delhi_sample_candidates_score_end_to_end() -> None:
+    datasets = load_all_geospatial_data()
+    join_res = assign_points_to_zones(datasets["mobility_points"], datasets["zones"])
+    hourly = aggregate_hourly_footfall(join_res.matched_points)
+    zone_summary = summarize_zones(hourly, zones_gdf=datasets["zones"])
+
+    scored = score_candidate_sites(
+        datasets["candidate_sites"],
+        zones_gdf=datasets["zones"],
+        zone_summary_df=zone_summary,
+        stores_gdf=datasets["stores"],
+    ).set_index("candidate_id")
+
+    assert len(scored) == 8
+    assert (scored["score_status"] == "Complete").all()
+    assert (scored["available_weight_pct"] == 100.0).all()
+    assert ((scored["total_score"] >= 0.0) & (scored["total_score"] <= 100.0)).all()
+    assert scored.loc["C007", "footfall_level_score"] == 0.0
+    assert scored.loc["C008", "footfall_level_score"] == 0.0
+    assert scored.loc["C001", "footfall_level_score"] > 90.0
+    assert (scored["nearest_own_store_m"] > 0).all()
