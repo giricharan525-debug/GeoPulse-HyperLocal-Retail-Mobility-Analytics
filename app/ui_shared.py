@@ -83,7 +83,7 @@ _GEOPULSE_THEME_CSS = """
 }
 
 .block-container {
-  padding-top: 1.5rem;
+  padding-top: 3.75rem;
   padding-bottom: 2.5rem;
   max-width: 1380px;
 }
@@ -319,6 +319,8 @@ _GEOPULSE_THEME_CSS = """
   padding: 2px 8px;
   border-radius: 999px;
   letter-spacing: 0.01em;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 .gp-pill-blue { background: var(--gp-blue-soft); color: var(--gp-blue); }
 .gp-pill-teal { background: var(--gp-teal-soft); color: #0F766E; }
@@ -409,6 +411,16 @@ _BRAND_SVG = """
 """
 
 
+def _clean_html_block(markup: str) -> str:
+    """Strip leading indentation so Markdown never treats nested HTML as a code block."""
+    return "\n".join(line.lstrip() for line in markup.splitlines() if line.strip())
+
+
+def render_html_block(markup: str) -> None:
+    """Safely render multi-line HTML via st.markdown without 4-space code-block wrapping."""
+    st.markdown(_clean_html_block(markup), unsafe_allow_html=True)
+
+
 def inject_geopulse_theme() -> None:
     """Inject the GeoPulse SaaS CSS design tokens into the active Streamlit page."""
     st.markdown(_GEOPULSE_THEME_CSS, unsafe_allow_html=True)
@@ -425,7 +437,7 @@ def configure_page(page_title: str, page_icon: str = "📍") -> None:
     inject_geopulse_theme()
 
     with st.sidebar:
-        st.markdown(
+        render_html_block(
             f"""
             <div class="gp-sb-brand">
               <div class="gp-sb-logo">{_BRAND_SVG}</div>
@@ -445,8 +457,7 @@ def configure_page(page_title: str, page_icon: str = "📍") -> None:
               <strong>Metrics:</strong> <code>{html.escape(CRS_PROJECTED)}</code><br/>
               <strong>Study Hubs:</strong> {len(STUDY_AREAS)}
             </div>
-            """,
-            unsafe_allow_html=True,
+            """
         )
 
 
@@ -491,20 +502,25 @@ def render_kpi_cards(cards: list[dict[str, str]]) -> None:
             else ""
         )
         caption_html = f"<span>{caption}</span>" if caption else ""
+        raw_val = str(card.get("value", ""))
+        val_style = (
+            "font-size:18px;line-height:1.25;padding-top:3px;"
+            if len(raw_val) > 16
+            else ""
+        )
 
         with col:
-            st.markdown(
+            render_html_block(
                 f"""
                 <div class="gp-kpi">
                   <div class="gp-kpi-label">
                     <span class="gp-kpi-dot" style="background:{dot_color};"></span>
                     <span>{label}</span>
                   </div>
-                  <div class="gp-kpi-val">{value}</div>
+                  <div class="gp-kpi-val" style="{val_style}">{value}</div>
                   <div class="gp-kpi-foot">{pill_html}{caption_html}</div>
                 </div>
-                """,
-                unsafe_allow_html=True,
+                """
             )
 
 
@@ -522,7 +538,7 @@ def render_card_header(
         if pill_text
         else ""
     )
-    st.markdown(
+    render_html_block(
         f"""
         <div class="gp-card-header">
           <div>
@@ -531,8 +547,7 @@ def render_card_header(
           </div>
           {p_html}
         </div>
-        """,
-        unsafe_allow_html=True,
+        """
     )
 
 
@@ -547,17 +562,19 @@ def render_insight_list(items: list[dict[str, str]]) -> None:
         meta = html.escape(str(item.get("meta", "")))
         meta_html = f'<div class="gp-ins-meta">{meta}</div>' if meta else ""
         rows_html.append(
-            f"""
-            <div class="gp-ins-item">
-              <div class="gp-ins-ic" style="background:{bg};color:{fg};">{badge}</div>
-              <div>
-                <div class="gp-ins-text">{body}</div>
-                {meta_html}
-              </div>
-            </div>
-            """
+            _clean_html_block(
+                f"""
+                <div class="gp-ins-item">
+                  <div class="gp-ins-ic" style="background:{bg};color:{fg};">{badge}</div>
+                  <div>
+                    <div class="gp-ins-text">{body}</div>
+                    {meta_html}
+                  </div>
+                </div>
+                """
+            )
         )
-    st.markdown(f'<div class="gp-card">{"".join(rows_html)}</div>', unsafe_allow_html=True)
+    render_html_block(f'<div class="gp-card">{"".join(rows_html)}</div>')
 
 
 def render_synthetic_banner() -> None:
@@ -737,7 +754,11 @@ def load_base_geospatial_bundle(data_dir: Path = SAMPLE_DATA_DIR) -> dict[str, A
                     meta["device_id"] = (
                         matched["device_id"] if "device_id" in matched.columns else pd.NA
                     )
-                    matched_points_meta = meta.loc[meta["date"].notna() & meta["hour"].notna()].copy()
+                    matched_points_meta = (
+                        meta.loc[meta["date"].notna() & meta["hour"].notna()]
+                        .drop_duplicates()
+                        .reset_index(drop=True)
+                    )
                 join_summary = {
                     "total_points": int(join_res.summary.get("total_points", len(mobility_gdf))),
                     "matched_points": int(join_res.summary.get("matched_points", len(join_res.matched_points))),
@@ -1125,7 +1146,7 @@ def render_sidebar_filters(bundle: dict[str, Any], page_key: str) -> dict[str, A
                 key=f"gp_w_{page_key}_single_hour",
             )
 
-        if st.button("Reset to All Data", key=f"gp_w_{page_key}_reset", use_container_width=True):
+        if st.button("Reset to All Data", key=f"gp_w_{page_key}_reset", width="stretch"):
             st.session_state["gp_filters"] = _default_filter_state(bundle)
             for k in [key for key in st.session_state if key.startswith("gp_w_")]:
                 del st.session_state[k]
@@ -1193,7 +1214,7 @@ def render_active_filter_bar(filter_state: dict[str, Any], filtered: dict[str, A
         if filter_state.get("is_filtered")
         else '<span class="gp-pill gp-pill-teal">All Data</span>'
     )
-    st.markdown(
+    render_html_block(
         f"""
         <div class="gp-card" style="padding:10px 14px;margin-bottom:14px;display:flex;flex-wrap:wrap;align-items:center;gap:8px 14px;">
           {status_pill}
@@ -1206,8 +1227,7 @@ def render_active_filter_bar(filter_state: dict[str, Any], filtered: dict[str, A
             {filtered['zone_count']} zones · {filtered['matched_pings']:,} matched pings
           </span>
         </div>
-        """,
-        unsafe_allow_html=True,
+        """
     )
 
 

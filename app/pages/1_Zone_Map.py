@@ -28,6 +28,7 @@ from ui_shared import (
     load_base_geospatial_bundle,
     render_active_filter_bar,
     render_card_header,
+    render_html_block,
     render_kpi_cards,
     render_page_header,
     render_sidebar_filters,
@@ -491,7 +492,7 @@ with legend_col:
                 </div>
                 """
             )
-        st.markdown("".join(legend_rows), unsafe_allow_html=True)
+        render_html_block("".join(legend_rows))
 
 with map_col:
     with st.container(border=True):
@@ -584,7 +585,7 @@ else:
                     }
                 )
             )
-            st.dataframe(details_df, use_container_width=True, hide_index=True)
+            st.dataframe(details_df, width="stretch", hide_index=True)
 
         elif table_view == "Candidate Sites":
             if visible_candidates.empty:
@@ -618,7 +619,7 @@ else:
                         }
                     )
                 )
-                st.dataframe(cand_df, use_container_width=True, hide_index=True)
+                st.dataframe(cand_df, width="stretch", hide_index=True)
 
         else:
             if visible_stores.empty:
@@ -652,4 +653,4 @@ else:
                         }
                     )
                 )
-                st.dataframe(stores_df, use_container_width=True, hide_index=True)
+                st.dataframe(stores_df, width="stretch", hide_index=True)

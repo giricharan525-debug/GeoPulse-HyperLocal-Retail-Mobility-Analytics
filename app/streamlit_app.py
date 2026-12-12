@@ -81,7 +81,7 @@ with hourly_col:
             )
         else:
             fig_hourly = build_hourly_traffic_figure(hourly_series_df, kpis)
-            st.plotly_chart(fig_hourly, use_container_width=True, config={"displayModeBar": False})
+            st.plotly_chart(fig_hourly, width="stretch", config={"displayModeBar": False})
             if kpis["hourly_is_flat"]:
                 st.caption("All observed hours in this slice have identical ping counts (flat distribution).")
             elif kpis["hourly_is_near_uniform"]:
@@ -118,6 +118,8 @@ with daily_col:
                     hovertemplate="%{x}<br><b>%{y:,}</b> synthetic pings<extra></extra>",
                 )
             )
+            max_daily = float(daily_df["daily_observations"].max())
+            min_daily = float(daily_df["daily_observations"].min())
             fig_trend.update_layout(
                 height=310,
                 margin=dict(l=8, r=12, t=12, b=8),
@@ -125,11 +127,20 @@ with daily_col:
                 plot_bgcolor="rgba(0,0,0,0)",
                 font=dict(color="#64748B", size=11),
                 xaxis=dict(showgrid=False, linecolor="#E2E8F0", type="category"),
-                yaxis=dict(showgrid=True, gridcolor="#EEF2F7", zeroline=False, rangemode="tozero"),
+                yaxis=dict(
+                    showgrid=True,
+                    gridcolor="#EEF2F7",
+                    zeroline=False,
+                    range=[0, max(max_daily * 1.18, 10)],
+                ),
                 hovermode="x unified",
                 showlegend=False,
             )
-            st.plotly_chart(fig_trend, use_container_width=True, config={"displayModeBar": False})
+            st.plotly_chart(fig_trend, width="stretch", config={"displayModeBar": False})
+            if len(daily_df) > 1 and min_daily == max_daily:
+                st.caption(
+                    f"Uniform synthetic daily sampling ({int(max_daily):,} pings/day across {len(daily_df)} days)."
+                )
 
 signals_col, nav_col = st.columns([1.3, 1.0], gap="large")
 
@@ -155,9 +166,9 @@ with nav_col:
             pill_text="Day 18 Active",
             pill_tone="green",
         )
-        st.page_link("pages/1_Zone_Map.py", label="Zone Map — Interactive Polygon Explorer (Live)", icon="🗺️")
-        st.page_link("pages/2_Footfall_Analytics.py", label="Footfall Analytics — Hourly Demand & Zone Comparison", icon="📈")
-        st.page_link("pages/3_Site_Recommendations.py", label="Site Recommendations — Suitability & Overlap (Days 22–25)", icon="🏬")
+        st.page_link("pages/1_Zone_Map.py", label="Zone Map — Polygons, Stores & Candidates", icon="🗺️")
+        st.page_link("pages/2_Footfall_Analytics.py", label="Footfall Analytics — Hourly & Zone Comparison", icon="📈")
+        st.page_link("pages/3_Site_Recommendations.py", label="Site Recommendations — Scoring (Days 22–25)", icon="🏬")
         st.caption(
             "KPI metrics distinguish raw observation pings from distinct anonymized devices and "
             "are computed in `src/geopulse/` (`EPSG:4326` ↔ `EPSG:32643`)."

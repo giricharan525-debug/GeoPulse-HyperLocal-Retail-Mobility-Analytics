@@ -75,7 +75,7 @@ with st.container(border=True):
         )
     else:
         fig_hourly = build_hourly_traffic_figure(hourly_series_df, kpis)
-        st.plotly_chart(fig_hourly, use_container_width=True, config={"displayModeBar": False})
+        st.plotly_chart(fig_hourly, width="stretch", config={"displayModeBar": False})
 
 st.markdown("<div style='height:10px;'></div>", unsafe_allow_html=True)
 
@@ -168,7 +168,7 @@ with st.container(border=True):
                     "peak_pattern": "Peak Pattern",
                 }
             )
-            st.dataframe(comp_table, use_container_width=True, hide_index=True)
+            st.dataframe(comp_table, width="stretch", hide_index=True)
 
             st.markdown("<div style='height:10px;'></div>", unsafe_allow_html=True)
             comp_hr_col, comp_day_col = st.columns([1.15, 1.0], gap="large")
@@ -180,7 +180,7 @@ with st.container(border=True):
                     st.info("No hours in scope for the selected zones.")
                 else:
                     fig_comp_hr = build_zone_comparison_hourly_figure(hourly_comp_df)
-                    st.plotly_chart(fig_comp_hr, use_container_width=True, config={"displayModeBar": False})
+                    st.plotly_chart(fig_comp_hr, width="stretch", config={"displayModeBar": False})
 
             with comp_day_col:
                 st.markdown("**Daily Totals Comparison**")
@@ -192,4 +192,4 @@ with st.container(border=True):
                     )
                 else:
                     fig_comp_day = build_zone_comparison_daily_figure(daily_comp_df)
-                    st.plotly_chart(fig_comp_day, use_container_width=True, config={"displayModeBar": False})
+                    st.plotly_chart(fig_comp_day, width="stretch", config={"displayModeBar": False})
