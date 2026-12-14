@@ -15,6 +15,7 @@ from ui_shared import (
     apply_geopulse_filters,
     get_dataset_status,
     load_base_geospatial_bundle,
+    load_cached_recommendations,
     load_overview_analytics,
     load_zone_map_geodata,
 )
@@ -307,6 +308,57 @@ def test_day20_store_and_candidate_overlays_load_and_switch_cleanly(tmp_path: Pa
     assert not at.exception
     assert len(at.dataframe[0].value) == 30
     assert set(at.dataframe[0].value["Store Type"]) == {"own"}
+
+
+def test_day25_site_recommendations_page_and_missing_states(tmp_path: Path) -> None:
+    from geopulse.config import DEFAULT_SCORING_WEIGHTS
+
+    default_weights = tuple(DEFAULT_SCORING_WEIGHTS.items())
+
+    # Missing candidate_sites.csv returns ok=False cleanly
+    missing_dir = tmp_path / "missing_cands"
+    missing_dir.mkdir()
+    load_cached_recommendations.clear()
+    missing_res = load_cached_recommendations(default_weights, data_dir=missing_dir)
+    assert not missing_res["ok"]
+
+    # Candidates-only directory still computes scores with Unavailable overlap & notes
+    cands_only = tmp_path / "cands_only"
+    cands_only.mkdir()
+    (cands_only / "candidate_sites.csv").write_text(
+        "candidate_id,candidate_name,latitude,longitude,area_name,estimated_monthly_rent_inr\n"
+        "C1,Solo Site,28.63,77.21,CP,250000\n",
+        encoding="utf-8",
+    )
+    load_cached_recommendations.clear()
+    partial_res = load_cached_recommendations(default_weights, data_dir=cands_only)
+    assert partial_res["ok"]
+    assert len(partial_res["ranked_df"]) == 1
+    assert partial_res["ranked_df"].iloc[0]["overlap_risk_proxy"] == "Unavailable"
+    assert len(partial_res["notes"]) >= 2
+
+    # Full Recommendation View renders ranked table, breakdown tables, and handles zero weights
+    at = AppTest.from_file(str(APP_DIR / "pages" / "3_Site_Recommendations.py"), default_timeout=20)
+    at.run()
+    assert not at.exception
+    assert len(at.dataframe) == 1
+    assert len(at.dataframe[0].value) == 8
+    assert "Recommendation" in at.dataframe[0].value.columns
+    assert len(at.table) == 2
+
+    # Selecting candidate C008 & switching missing mode works cleanly
+    at.selectbox[0].set_value("C008").run()
+    assert not at.exception
+    at.sidebar.selectbox[0].set_value("strict").run()
+    assert not at.exception
+
+    # Setting all 5 sidebar weights to 0 shows clean warning without crashing
+    for idx in range(5):
+        at.sidebar.slider[idx].set_value(0)
+    at.run()
+    assert not at.exception
+    assert len(at.dataframe) == 0
+    assert len(at.warning) >= 2
 
 
 

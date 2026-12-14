@@ -37,6 +37,11 @@ from geopulse.data.load_data import (
     load_stores,
     load_zones,
 )
+from geopulse.recommendation.ranking import (
+    FACTOR_LABELS,
+    rank_and_explain_candidates,
+)
+from geopulse.recommendation.scoring import FACTOR_KEYS
 from geopulse.spatial.spatial_join import (
     assign_points_to_zones,
     prepare_candidate_overlay_data,
@@ -1436,6 +1441,131 @@ def build_zone_comparison_hourly_figure(hourly_comp_df: pd.DataFrame) -> go.Figu
     return fig
 
 
+@st.cache_data(show_spinner=False)
+def load_cached_recommendations(
+    weights_items: tuple[tuple[str, float], ...],
+    missing_mode: str = "renormalize",
+    data_dir: Path = SAMPLE_DATA_DIR,
+) -> dict[str, Any]:
+    """Load datasets safely and return Day 25 ranked candidates with scoring/overlap context."""
+    cand_path = data_dir / "candidate_sites.csv"
+    if not cand_path.exists():
+        return {"ok": False, "message": "Missing candidate_sites.csv in data directory."}
+    try:
+        candidates_gdf = load_candidate_sites(cand_path, as_gdf=True, crs=CRS_GEOGRAPHIC)
+    except Exception as exc:
+        return {"ok": False, "message": f"Failed to load candidate_sites.csv: {exc}"}
+    if candidates_gdf.empty:
+        return {"ok": False, "message": "candidate_sites.csv is empty or contains no valid coordinates."}
+
+    notes: list[str] = []
+    zones_gdf = gpd.GeoDataFrame()
+    zones_path = data_dir / "zones.geojson"
+    if zones_path.exists():
+        try:
+            zones_gdf = load_zones(zones_path, crs=CRS_GEOGRAPHIC)
+            if zones_gdf.empty:
+                notes.append("zones.geojson is empty; zone suitability and footfall marked missing.")
+        except Exception as exc:
+            notes.append(f"Could not load zones.geojson ({exc}); zone factors marked missing.")
+    else:
+        notes.append("zones.geojson not found; zone suitability and footfall marked missing.")
+
+    zone_summary_df = pd.DataFrame()
+    mobility_path = data_dir / "mobility_points.csv"
+    if not zones_gdf.empty and mobility_path.exists():
+        try:
+            mobility_gdf = load_mobility_points(mobility_path, as_gdf=True, crs=CRS_GEOGRAPHIC)
+            if not mobility_gdf.empty:
+                join_res = assign_points_to_zones(mobility_gdf, zones_gdf, predicate="intersects")
+                hourly_df = aggregate_hourly_footfall(join_res.matched_points)
+                zone_summary_df = summarize_zones(hourly_df, zones_gdf=zones_gdf)
+            else:
+                notes.append("mobility_points.csv is empty; footfall factor marked missing or zero.")
+        except Exception as exc:
+            notes.append(f"Could not load mobility_points.csv ({exc}); footfall factor unavailable.")
+    elif not zones_gdf.empty:
+        notes.append("mobility_points.csv not found; footfall factor unavailable.")
+
+    stores_gdf = gpd.GeoDataFrame()
+    stores_path = data_dir / "stores.csv"
+    if stores_path.exists():
+        try:
+            stores_gdf = load_stores(stores_path, as_gdf=True, crs=CRS_GEOGRAPHIC)
+            if stores_gdf.empty:
+                notes.append("stores.csv is empty; distance and overlap proxies marked unavailable.")
+        except Exception as exc:
+            notes.append(f"Could not load stores.csv ({exc}); store proximity factors unavailable.")
+    else:
+        notes.append("stores.csv not found; store proximity and overlap proxies marked unavailable.")
+
+    ranked_df = rank_and_explain_candidates(
+        candidates_gdf,
+        zones_gdf=zones_gdf if not zones_gdf.empty else None,
+        zone_summary_df=zone_summary_df if not zone_summary_df.empty else None,
+        stores_gdf=stores_gdf if not stores_gdf.empty else None,
+        weights=dict(weights_items),
+        missing_mode=missing_mode,
+    )
+    return {
+        "ok": True,
+        "ranked_df": ranked_df,
+        "notes": notes,
+    }
+
+
+def build_candidate_breakdown_figure(candidate_row: pd.Series) -> go.Figure:
+    """Build a horizontal Plotly bar chart of 0-100 factor scores for a selected candidate."""
+    breakdown = candidate_row.get("factor_breakdown") or {}
+    labels: list[str] = []
+    scores: list[float] = []
+    colors: list[str] = []
+    hover_texts: list[str] = []
+
+    for key in reversed(FACTOR_KEYS):
+        info = breakdown.get(key, {})
+        label = FACTOR_LABELS.get(key, key)
+        labels.append(label)
+        if info.get("missing") or info.get("score") is None:
+            scores.append(0.0)
+            colors.append("#E2E8F0")
+            hover_texts.append(f"<b>{label}</b><br>Status: Missing")
+        else:
+            s_val = float(info["score"])
+            eff_w = float(info.get("effective_weight", 0.0)) * 100.0
+            contrib = float(info.get("contribution", 0.0))
+            scores.append(s_val)
+            colors.append("#2563EB" if s_val >= 65 else ("#14B8A6" if s_val >= 40 else "#D97706"))
+            hover_texts.append(
+                f"<b>{label}</b><br>"
+                f"Factor Score: <b>{s_val:.1f}/100</b><br>"
+                f"Effective Weight: {eff_w:.1f}%<br>"
+                f"Contribution: +{contrib:.2f} pts"
+            )
+
+    fig = go.Figure(
+        go.Bar(
+            x=scores,
+            y=labels,
+            orientation="h",
+            marker=dict(color=colors, line=dict(width=0)),
+            hovertext=hover_texts,
+            hovertemplate="%{hovertext}<extra></extra>",
+        )
+    )
+    fig.update_layout(
+        height=260,
+        margin=dict(l=8, r=18, t=8, b=8),
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
+        font=dict(color="#64748B", size=11),
+        xaxis=dict(range=[0, 105], showgrid=True, gridcolor="#EEF2F7", title="Normalized Score (0–100)"),
+        yaxis=dict(showgrid=False, automargin=True),
+        showlegend=False,
+    )
+    return fig
+
+
 def build_zone_comparison_daily_figure(daily_comp_df: pd.DataFrame) -> go.Figure:
     """Build a multi-zone Plotly daily totals comparison chart across filtered dates."""
     fig = go.Figure()
@@ -1477,5 +1607,130 @@ def build_zone_comparison_daily_figure(daily_comp_df: pd.DataFrame) -> go.Figure
         yaxis=dict(showgrid=True, gridcolor="#EEF2F7", zeroline=False, rangemode="tozero"),
         hovermode="x unified",
         legend=dict(orientation="h", yanchor="bottom", y=1.02, xanchor="left", x=0),
+    )
+    return fig
+
+
+@st.cache_data(show_spinner=False)
+def load_cached_recommendations(
+    weights_items: tuple[tuple[str, float], ...],
+    missing_mode: str = "renormalize",
+    data_dir: Path = SAMPLE_DATA_DIR,
+) -> dict[str, Any]:
+    """Load datasets safely and return Day 25 ranked candidates with scoring/overlap context."""
+    cand_path = data_dir / "candidate_sites.csv"
+    if not cand_path.exists():
+        return {"ok": False, "message": "Missing candidate_sites.csv in data directory."}
+    try:
+        candidates_gdf = load_candidate_sites(cand_path, as_gdf=True, crs=CRS_GEOGRAPHIC)
+    except Exception as exc:
+        return {"ok": False, "message": f"Failed to load candidate_sites.csv: {exc}"}
+    if candidates_gdf.empty:
+        return {"ok": False, "message": "candidate_sites.csv is empty or contains no valid coordinates."}
+
+    notes: list[str] = []
+    zones_gdf = gpd.GeoDataFrame()
+    zones_path = data_dir / "zones.geojson"
+    if zones_path.exists():
+        try:
+            zones_gdf = load_zones(zones_path, crs=CRS_GEOGRAPHIC)
+            if zones_gdf.empty:
+                notes.append("zones.geojson is empty; zone suitability and footfall marked missing.")
+        except Exception as exc:
+            notes.append(f"Could not load zones.geojson ({exc}); zone factors marked missing.")
+    else:
+        notes.append("zones.geojson not found; zone suitability and footfall marked missing.")
+
+    zone_summary_df = pd.DataFrame()
+    mobility_path = data_dir / "mobility_points.csv"
+    if not zones_gdf.empty and mobility_path.exists():
+        try:
+            mobility_gdf = load_mobility_points(mobility_path, as_gdf=True, crs=CRS_GEOGRAPHIC)
+            if not mobility_gdf.empty:
+                join_res = assign_points_to_zones(mobility_gdf, zones_gdf, predicate="intersects")
+                hourly_df = aggregate_hourly_footfall(join_res.matched_points)
+                zone_summary_df = summarize_zones(hourly_df, zones_gdf=zones_gdf)
+            else:
+                notes.append("mobility_points.csv is empty; footfall factor marked missing or zero.")
+        except Exception as exc:
+            notes.append(f"Could not load mobility_points.csv ({exc}); footfall factor unavailable.")
+    elif not zones_gdf.empty:
+        notes.append("mobility_points.csv not found; footfall factor unavailable.")
+
+    stores_gdf = gpd.GeoDataFrame()
+    stores_path = data_dir / "stores.csv"
+    if stores_path.exists():
+        try:
+            stores_gdf = load_stores(stores_path, as_gdf=True, crs=CRS_GEOGRAPHIC)
+            if stores_gdf.empty:
+                notes.append("stores.csv is empty; distance and overlap proxies marked unavailable.")
+        except Exception as exc:
+            notes.append(f"Could not load stores.csv ({exc}); store proximity factors unavailable.")
+    else:
+        notes.append("stores.csv not found; store proximity and overlap proxies marked unavailable.")
+
+    ranked_df = rank_and_explain_candidates(
+        candidates_gdf,
+        zones_gdf=zones_gdf if not zones_gdf.empty else None,
+        zone_summary_df=zone_summary_df if not zone_summary_df.empty else None,
+        stores_gdf=stores_gdf if not stores_gdf.empty else None,
+        weights=dict(weights_items),
+        missing_mode=missing_mode,
+    )
+    return {
+        "ok": True,
+        "ranked_df": ranked_df,
+        "notes": notes,
+    }
+
+
+def build_candidate_breakdown_figure(candidate_row: pd.Series) -> go.Figure:
+    """Build a horizontal Plotly bar chart of 0-100 factor scores for a selected candidate."""
+    breakdown = candidate_row.get("factor_breakdown") or {}
+    labels: list[str] = []
+    scores: list[float] = []
+    colors: list[str] = []
+    hover_texts: list[str] = []
+
+    for key in reversed(FACTOR_KEYS):
+        info = breakdown.get(key, {})
+        label = FACTOR_LABELS.get(key, key)
+        labels.append(label)
+        if info.get("missing") or info.get("score") is None:
+            scores.append(0.0)
+            colors.append("#E2E8F0")
+            hover_texts.append(f"<b>{label}</b><br>Status: Missing")
+        else:
+            s_val = float(info["score"])
+            eff_w = float(info.get("effective_weight", 0.0)) * 100.0
+            contrib = float(info.get("contribution", 0.0))
+            scores.append(s_val)
+            colors.append("#2563EB" if s_val >= 65 else ("#14B8A6" if s_val >= 40 else "#D97706"))
+            hover_texts.append(
+                f"<b>{label}</b><br>"
+                f"Factor Score: <b>{s_val:.1f}/100</b><br>"
+                f"Effective Weight: {eff_w:.1f}%<br>"
+                f"Contribution: +{contrib:.2f} pts"
+            )
+
+    fig = go.Figure(
+        go.Bar(
+            x=scores,
+            y=labels,
+            orientation="h",
+            marker=dict(color=colors, line=dict(width=0)),
+            hovertext=hover_texts,
+            hovertemplate="%{hovertext}<extra></extra>",
+        )
+    )
+    fig.update_layout(
+        height=260,
+        margin=dict(l=8, r=18, t=8, b=8),
+        paper_bgcolor="rgba(0,0,0,0)",
+        plot_bgcolor="rgba(0,0,0,0)",
+        font=dict(color="#64748B", size=11),
+        xaxis=dict(range=[0, 105], showgrid=True, gridcolor="#EEF2F7", title="Normalized Score (0–100)"),
+        yaxis=dict(showgrid=False, automargin=True),
+        showlegend=False,
     )
     return fig

@@ -142,8 +142,23 @@ Interpreting `own_store_distance` and nearby store overlap requires domain judgm
 
 ---
 
-## 6. Next Implementation Steps (Days 23–25)
+## 6. Recommendation Label Thresholds (Day 25)
 
-- **Day 23:** Implement `0–100` normalization, configurable weighted scoring, and missing-factor tracking inside `src/geopulse/recommendation/`.
-- **Day 24:** Add `EPSG:32643` store-distance and shared-zone/buffer overlap proxy calculations with explicit proxy explanations.
-- **Day 25:** Build the ranked recommendation table and score breakdown view in [`app/pages/3_Site_Recommendations.py`](app/pages/3_Site_Recommendations.py).
+Candidate scores (`0–100`) and proximity overlap proxy tiers (`High`, `Medium`, `Low`, `Unavailable`) map to transparent decision-support labels defined in [`src/geopulse/recommendation/ranking.py`](src/geopulse/recommendation/ranking.py):
+
+| Recommendation Label | Rule / Threshold | Interpretation |
+| :--- | :--- | :--- |
+| **High Priority Candidate** | `total_score >= 65.0` **and** `overlap_risk_proxy != "High"` | Strong composite suitability without high own-brand proximity overlap |
+| **Review with Overlap Caution** | `total_score >= 65.0` **and** `overlap_risk_proxy == "High"` | Strong zone/footfall potential paired with `< 300 m` or `>= 50%` 500 m brand buffer overlap |
+| **Watchlist / Secondary Option** | `50.0 <= total_score < 65.0` | Moderate composite score; evaluate strategic gaps, rent, or format fit |
+| **Deprioritize (Low Score)** | `total_score < 50.0` | Lower composite suitability under active weights |
+| **Low Coverage (Review Inputs)** | `score_status == "Low Coverage"` (`< 60%` weight available) | Insufficient factor coverage for reliable peer comparison |
+| **Incomplete / Needs Data** | `score_status == "Incomplete"` or `total_score` unavailable | Missing required inputs under strict mode or zero available weight |
+
+---
+
+## 7. Implementation Modules (Days 23–25)
+
+- **Day 23:** [`src/geopulse/recommendation/scoring.py`](src/geopulse/recommendation/scoring.py) — `0–100` normalization, configurable weighted scoring, and missing-factor tracking.
+- **Day 24:** [`src/geopulse/recommendation/overlap.py`](src/geopulse/recommendation/overlap.py) — `EPSG:32643` store-distance and shared-zone/buffer overlap proxy calculations with explicit proxy explanations.
+- **Day 25:** [`src/geopulse/recommendation/ranking.py`](src/geopulse/recommendation/ranking.py) and [`app/pages/3_Site_Recommendations.py`](app/pages/3_Site_Recommendations.py) — Ranked candidate table, score breakdown charts, recommendation thresholds, and rationales.

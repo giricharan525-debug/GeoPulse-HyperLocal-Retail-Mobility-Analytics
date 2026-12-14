@@ -8,6 +8,15 @@ from geopulse.recommendation.overlap import (
     OVERLAP_PROXY_METRIC_LABEL,
     compute_store_overlap_proxy,
 )
+from geopulse.recommendation.ranking import (
+    FACTOR_LABELS,
+    HIGH_PRIORITY_SCORE_THRESHOLD,
+    RECOMMENDATION_THRESHOLD_RULES,
+    WATCHLIST_SCORE_THRESHOLD,
+    build_recommendation_rationale,
+    classify_recommendation_label,
+    rank_and_explain_candidates,
+)
 from geopulse.recommendation.scoring import (
     DEFAULT_COMPETITOR_RADIUS_M,
     DEFAULT_COMPETITOR_SATURATION_CAP,
@@ -33,10 +42,17 @@ __all__ = [
     "DEFAULT_OWN_LOW_OVERLAP_M",
     "DEFAULT_ZONE_TYPE_SCORES",
     "FACTOR_KEYS",
+    "FACTOR_LABELS",
+    "HIGH_PRIORITY_SCORE_THRESHOLD",
     "OVERLAP_PROXY_DISCLAIMER",
     "OVERLAP_PROXY_METRIC_LABEL",
+    "RECOMMENDATION_THRESHOLD_RULES",
+    "WATCHLIST_SCORE_THRESHOLD",
+    "build_recommendation_rationale",
+    "classify_recommendation_label",
     "compute_store_overlap_proxy",
     "normalize_scoring_weights",
+    "rank_and_explain_candidates",
     "score_candidate_sites",
     "score_competitor_density",
     "score_own_store_distance",

@@ -11,6 +11,10 @@ from geopulse.analytics.footfall import aggregate_hourly_footfall
 from geopulse.analytics.zone_summary import summarize_zones
 from geopulse.config import CRS_GEOGRAPHIC
 from geopulse.data.load_data import load_all_geospatial_data
+from geopulse.recommendation.ranking import (
+    classify_recommendation_label,
+    rank_and_explain_candidates,
+)
 from geopulse.recommendation.scoring import (
     normalize_scoring_weights,
     score_candidate_sites,
@@ -239,3 +243,37 @@ def test_delhi_sample_candidates_score_end_to_end() -> None:
     assert scored.loc["C008", "footfall_level_score"] == 0.0
     assert scored.loc["C001", "footfall_level_score"] > 90.0
     assert (scored["nearest_own_store_m"] > 0).all()
+
+
+def test_classify_recommendation_label_and_rank_explain_candidates() -> None:
+    assert classify_recommendation_label(72.0, "Low", "Complete") == "High Priority Candidate"
+    assert classify_recommendation_label(72.0, "High", "Complete") == "Review with Overlap Caution"
+    assert classify_recommendation_label(58.0, "Medium", "Complete") == "Watchlist / Secondary Option"
+    assert classify_recommendation_label(42.0, "Low", "Complete") == "Deprioritize (Low Score)"
+    assert classify_recommendation_label(68.0, "Unavailable", "Low Coverage") == "Low Coverage (Review Inputs)"
+    assert classify_recommendation_label(pd.NA, "Low", "Incomplete") == "Incomplete / Needs Data"
+
+    datasets = load_all_geospatial_data()
+    join_res = assign_points_to_zones(datasets["mobility_points"], datasets["zones"])
+    zone_summary = summarize_zones(
+        aggregate_hourly_footfall(join_res.matched_points),
+        zones_gdf=datasets["zones"],
+    )
+
+    ranked = rank_and_explain_candidates(
+        datasets["candidate_sites"],
+        zones_gdf=datasets["zones"],
+        zone_summary_df=zone_summary,
+        stores_gdf=datasets["stores"],
+    ).set_index("candidate_id")
+
+    assert list(ranked["rank"]) == list(range(1, 9))
+    assert ranked.loc["C004", "recommendation_label"] == "Review with Overlap Caution"
+    assert ranked.loc["C008", "recommendation_label"] == "Watchlist / Secondary Option"
+    assert "zero-traffic zone Z006" in ranked.loc["C008", "recommendation_rationale"]
+    assert all("not proven sales cannibalization" in r.lower() for r in ranked["recommendation_rationale"])
+
+    empty_ranked = rank_and_explain_candidates(datasets["candidate_sites"].iloc[0:0].copy())
+    assert empty_ranked.empty
+    assert "recommendation_label" in empty_ranked.columns
+    assert "recommendation_rationale" in empty_ranked.columns
