@@ -181,8 +181,20 @@ def rank_and_explain_candidates(
     projected_crs: str = CRS_PROJECTED,
 ) -> pd.DataFrame:
     """Score, attach overlap proxies, rank candidates, and generate rationales."""
+    orig_id_map: dict[str, str] = {}
+    work_candidates = candidates_gdf.copy()
+    if (
+        not work_candidates.empty
+        and "candidate_id" in work_candidates.columns
+        and work_candidates["candidate_id"].astype(str).duplicated().any()
+    ):
+        raw_ids = work_candidates["candidate_id"].astype(str).tolist()
+        surrogate_ids = [f"__gp_cand_{idx:06d}__" for idx in range(len(work_candidates))]
+        orig_id_map = dict(zip(surrogate_ids, raw_ids))
+        work_candidates["candidate_id"] = surrogate_ids
+
     scored_df = score_candidate_sites(
-        candidates_gdf,
+        work_candidates,
         zones_gdf=zones_gdf,
         zone_summary_df=zone_summary_df,
         stores_gdf=stores_gdf,
@@ -199,7 +211,7 @@ def rank_and_explain_candidates(
         projected_crs=projected_crs,
     )
     overlap_df = compute_store_overlap_proxy(
-        candidates_gdf,
+        work_candidates,
         stores_gdf=stores_gdf,
         zones_gdf=zones_gdf,
         zone_summary_df=zone_summary_df,
@@ -229,6 +241,8 @@ def rank_and_explain_candidates(
         return pd.DataFrame(columns=list(dict.fromkeys(all_cols)))
 
     merged = scored_df.merge(overlap_df[overlap_merge_cols], on="candidate_id", how="left")
+    if orig_id_map:
+        merged["candidate_id"] = merged["candidate_id"].map(orig_id_map).fillna(merged["candidate_id"])
     merged["rank"] = range(1, len(merged) + 1)
     merged["recommendation_label"] = [
         classify_recommendation_label(

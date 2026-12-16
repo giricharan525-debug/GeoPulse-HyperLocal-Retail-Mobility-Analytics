@@ -63,7 +63,9 @@ def load_mobility_points(
     """Load GPS mobility points, parse timestamps, and optionally build Point geometries."""
     target_path = path or (SAMPLE_DATA_DIR / "mobility_points.csv")
     df = pd.read_csv(target_path)
-    df["timestamp"] = pd.to_datetime(df["timestamp"], errors="coerce")
+    if "timestamp" not in df.columns:
+        raise ValueError("Missing required column 'timestamp' in mobility points dataset.")
+    df["timestamp"] = pd.to_datetime(df["timestamp"], errors="coerce", format="mixed")
 
     invalid_ts = int(df["timestamp"].isna().sum())
     if invalid_ts > 0:

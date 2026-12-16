@@ -53,8 +53,17 @@ def aggregate_hourly_footfall(
         matched["date"] = ts.dt.strftime("%Y-%m-%d")
         matched["hour"] = ts.dt.hour.astype(int)
     elif {"date", "hour"}.issubset(matched.columns):
-        matched["date"] = matched["date"].astype(str)
-        matched["hour"] = pd.to_numeric(matched["hour"], errors="coerce").astype(int)
+        matched["date"] = matched["date"].astype(str).str.strip()
+        hour_num = pd.to_numeric(matched["hour"], errors="coerce")
+        valid_rows = matched["date"].ne("") & matched["date"].ne("nan") & hour_num.notna() & hour_num.between(0, 23)
+        if not valid_rows.all():
+            dropped = int((~valid_rows).sum())
+            logger.warning("Dropping %d matched rows with invalid date/hour values.", dropped)
+            matched = matched.loc[valid_rows].copy()
+            hour_num = hour_num.loc[valid_rows]
+        if matched.empty:
+            return pd.DataFrame(columns=EMPTY_HOURLY_COLUMNS)
+        matched["hour"] = hour_num.astype(int)
     else:
         raise ValueError("Input must contain 'timestamp' or both 'date' and 'hour' columns.")
 

@@ -179,7 +179,7 @@ def validate_mobility_points(df: pd.DataFrame) -> ValidationResult:
     if not result.passed and _missing_columns(df.columns, required):
         return result
 
-    parsed_ts = pd.to_datetime(df["timestamp"], errors="coerce")
+    parsed_ts = pd.to_datetime(df["timestamp"], errors="coerce", format="mixed")
     invalid_ts = int(parsed_ts.isna().sum())
     result.checks["invalid_timestamps"] = invalid_ts
     if invalid_ts > 0:
