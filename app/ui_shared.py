@@ -1447,57 +1447,53 @@ def load_cached_recommendations(
     missing_mode: str = "renormalize",
     data_dir: Path = SAMPLE_DATA_DIR,
 ) -> dict[str, Any]:
-    """Load datasets safely and return Day 25 ranked candidates with scoring/overlap context."""
-    cand_path = data_dir / "candidate_sites.csv"
-    if not cand_path.exists():
-        return {"ok": False, "message": "Missing candidate_sites.csv in data directory."}
-    try:
-        candidates_gdf = load_candidate_sites(cand_path, as_gdf=True, crs=CRS_GEOGRAPHIC)
-    except Exception as exc:
-        return {"ok": False, "message": f"Failed to load candidate_sites.csv: {exc}"}
-    if candidates_gdf.empty:
-        return {"ok": False, "message": "candidate_sites.csv is empty or contains no valid coordinates."}
-
+    """Reuse cached geospatial bundle to score and rank candidates cleanly."""
+    bundle = load_base_geospatial_bundle(data_dir)
     notes: list[str] = []
-    zones_gdf = gpd.GeoDataFrame()
-    zones_path = data_dir / "zones.geojson"
-    if zones_path.exists():
-        try:
-            zones_gdf = load_zones(zones_path, crs=CRS_GEOGRAPHIC)
-            if zones_gdf.empty:
-                notes.append("zones.geojson is empty; zone suitability and footfall marked missing.")
-        except Exception as exc:
-            notes.append(f"Could not load zones.geojson ({exc}); zone factors marked missing.")
-    else:
-        notes.append("zones.geojson not found; zone suitability and footfall marked missing.")
 
-    zone_summary_df = pd.DataFrame()
-    mobility_path = data_dir / "mobility_points.csv"
-    if not zones_gdf.empty and mobility_path.exists():
-        try:
-            mobility_gdf = load_mobility_points(mobility_path, as_gdf=True, crs=CRS_GEOGRAPHIC)
-            if not mobility_gdf.empty:
-                join_res = assign_points_to_zones(mobility_gdf, zones_gdf, predicate="intersects")
-                hourly_df = aggregate_hourly_footfall(join_res.matched_points)
-                zone_summary_df = summarize_zones(hourly_df, zones_gdf=zones_gdf)
-            else:
-                notes.append("mobility_points.csv is empty; footfall factor marked missing or zero.")
-        except Exception as exc:
-            notes.append(f"Could not load mobility_points.csv ({exc}); footfall factor unavailable.")
-    elif not zones_gdf.empty:
-        notes.append("mobility_points.csv not found; footfall factor unavailable.")
+    if bundle.get("ok"):
+        candidates_gdf = bundle["candidates_overlay_gdf"]
+        if candidates_gdf.empty:
+            cand_note = next(
+                (n for n in bundle.get("overlay_notes", []) if "candidate" in n.lower()),
+                "candidate_sites.csv is missing, empty, or has no valid coordinates.",
+            )
+            return {"ok": False, "message": cand_note}
 
-    stores_gdf = gpd.GeoDataFrame()
-    stores_path = data_dir / "stores.csv"
-    if stores_path.exists():
-        try:
-            stores_gdf = load_stores(stores_path, as_gdf=True, crs=CRS_GEOGRAPHIC)
-            if stores_gdf.empty:
-                notes.append("stores.csv is empty; distance and overlap proxies marked unavailable.")
-        except Exception as exc:
-            notes.append(f"Could not load stores.csv ({exc}); store proximity factors unavailable.")
+        zones_gdf = bundle["zones_gdf"]
+        hourly_df = bundle["hourly_df"]
+        stores_gdf = bundle["stores_overlay_gdf"]
+        zone_summary_df = (
+            summarize_zones(hourly_df, zones_gdf=zones_gdf) if not hourly_df.empty else pd.DataFrame()
+        )
+        if bundle.get("message"):
+            notes.append(str(bundle["message"]))
+        for overlay_note in bundle.get("overlay_notes", []):
+            if "store" in str(overlay_note).lower():
+                notes.append(str(overlay_note))
     else:
-        notes.append("stores.csv not found; store proximity and overlap proxies marked unavailable.")
+        cand_path = data_dir / "candidate_sites.csv"
+        if not cand_path.exists():
+            return {"ok": False, "message": "Missing candidate_sites.csv in data directory."}
+        try:
+            candidates_gdf = load_candidate_sites(cand_path, as_gdf=True, crs=CRS_GEOGRAPHIC)
+        except Exception as exc:
+            return {"ok": False, "message": f"Failed to load candidate_sites.csv: {exc}"}
+        if candidates_gdf.empty:
+            return {"ok": False, "message": "candidate_sites.csv is empty or contains no valid coordinates."}
+
+        notes.append(f"{bundle.get('message', 'zones.geojson unavailable')} Zone factors marked missing.")
+        zones_gdf = gpd.GeoDataFrame()
+        zone_summary_df = pd.DataFrame()
+        stores_gdf, stores_note = _safe_load_overlay_layer(
+            data_dir / "stores.csv",
+            load_stores,
+            prepare_store_overlay_data,
+            zones_gdf,
+            "Existing stores",
+        )
+        if stores_note:
+            notes.append(stores_note)
 
     ranked_df = rank_and_explain_candidates(
         candidates_gdf,
@@ -1617,57 +1613,53 @@ def load_cached_recommendations(
     missing_mode: str = "renormalize",
     data_dir: Path = SAMPLE_DATA_DIR,
 ) -> dict[str, Any]:
-    """Load datasets safely and return Day 25 ranked candidates with scoring/overlap context."""
-    cand_path = data_dir / "candidate_sites.csv"
-    if not cand_path.exists():
-        return {"ok": False, "message": "Missing candidate_sites.csv in data directory."}
-    try:
-        candidates_gdf = load_candidate_sites(cand_path, as_gdf=True, crs=CRS_GEOGRAPHIC)
-    except Exception as exc:
-        return {"ok": False, "message": f"Failed to load candidate_sites.csv: {exc}"}
-    if candidates_gdf.empty:
-        return {"ok": False, "message": "candidate_sites.csv is empty or contains no valid coordinates."}
-
+    """Reuse cached geospatial bundle to score and rank candidates cleanly."""
+    bundle = load_base_geospatial_bundle(data_dir)
     notes: list[str] = []
-    zones_gdf = gpd.GeoDataFrame()
-    zones_path = data_dir / "zones.geojson"
-    if zones_path.exists():
-        try:
-            zones_gdf = load_zones(zones_path, crs=CRS_GEOGRAPHIC)
-            if zones_gdf.empty:
-                notes.append("zones.geojson is empty; zone suitability and footfall marked missing.")
-        except Exception as exc:
-            notes.append(f"Could not load zones.geojson ({exc}); zone factors marked missing.")
-    else:
-        notes.append("zones.geojson not found; zone suitability and footfall marked missing.")
 
-    zone_summary_df = pd.DataFrame()
-    mobility_path = data_dir / "mobility_points.csv"
-    if not zones_gdf.empty and mobility_path.exists():
-        try:
-            mobility_gdf = load_mobility_points(mobility_path, as_gdf=True, crs=CRS_GEOGRAPHIC)
-            if not mobility_gdf.empty:
-                join_res = assign_points_to_zones(mobility_gdf, zones_gdf, predicate="intersects")
-                hourly_df = aggregate_hourly_footfall(join_res.matched_points)
-                zone_summary_df = summarize_zones(hourly_df, zones_gdf=zones_gdf)
-            else:
-                notes.append("mobility_points.csv is empty; footfall factor marked missing or zero.")
-        except Exception as exc:
-            notes.append(f"Could not load mobility_points.csv ({exc}); footfall factor unavailable.")
-    elif not zones_gdf.empty:
-        notes.append("mobility_points.csv not found; footfall factor unavailable.")
+    if bundle.get("ok"):
+        candidates_gdf = bundle["candidates_overlay_gdf"]
+        if candidates_gdf.empty:
+            cand_note = next(
+                (n for n in bundle.get("overlay_notes", []) if "candidate" in n.lower()),
+                "candidate_sites.csv is missing, empty, or has no valid coordinates.",
+            )
+            return {"ok": False, "message": cand_note}
 
-    stores_gdf = gpd.GeoDataFrame()
-    stores_path = data_dir / "stores.csv"
-    if stores_path.exists():
-        try:
-            stores_gdf = load_stores(stores_path, as_gdf=True, crs=CRS_GEOGRAPHIC)
-            if stores_gdf.empty:
-                notes.append("stores.csv is empty; distance and overlap proxies marked unavailable.")
-        except Exception as exc:
-            notes.append(f"Could not load stores.csv ({exc}); store proximity factors unavailable.")
+        zones_gdf = bundle["zones_gdf"]
+        hourly_df = bundle["hourly_df"]
+        stores_gdf = bundle["stores_overlay_gdf"]
+        zone_summary_df = (
+            summarize_zones(hourly_df, zones_gdf=zones_gdf) if not hourly_df.empty else pd.DataFrame()
+        )
+        if bundle.get("message"):
+            notes.append(str(bundle["message"]))
+        for overlay_note in bundle.get("overlay_notes", []):
+            if "store" in str(overlay_note).lower():
+                notes.append(str(overlay_note))
     else:
-        notes.append("stores.csv not found; store proximity and overlap proxies marked unavailable.")
+        cand_path = data_dir / "candidate_sites.csv"
+        if not cand_path.exists():
+            return {"ok": False, "message": "Missing candidate_sites.csv in data directory."}
+        try:
+            candidates_gdf = load_candidate_sites(cand_path, as_gdf=True, crs=CRS_GEOGRAPHIC)
+        except Exception as exc:
+            return {"ok": False, "message": f"Failed to load candidate_sites.csv: {exc}"}
+        if candidates_gdf.empty:
+            return {"ok": False, "message": "candidate_sites.csv is empty or contains no valid coordinates."}
+
+        notes.append(f"{bundle.get('message', 'zones.geojson unavailable')} Zone factors marked missing.")
+        zones_gdf = gpd.GeoDataFrame()
+        zone_summary_df = pd.DataFrame()
+        stores_gdf, stores_note = _safe_load_overlay_layer(
+            data_dir / "stores.csv",
+            load_stores,
+            prepare_store_overlay_data,
+            zones_gdf,
+            "Existing stores",
+        )
+        if stores_note:
+            notes.append(stores_note)
 
     ranked_df = rank_and_explain_candidates(
         candidates_gdf,

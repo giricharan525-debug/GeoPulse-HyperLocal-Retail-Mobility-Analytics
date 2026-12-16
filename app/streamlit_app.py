@@ -25,7 +25,7 @@ configure_page("Overview", page_icon="📍")
 render_page_header(
     "Overview",
     "Hyper-local retail mobility workspace across Delhi study hubs — KPI overview, hourly demand patterns, and spatial pipeline readiness.",
-    badge_text="Delhi Pilot · Day 18 Overview",
+    badge_text="Delhi Pilot · End-to-End MVP",
 )
 render_synthetic_banner()
 
@@ -163,12 +163,12 @@ with nav_col:
         render_card_header(
             "Explore GeoPulse Pages",
             f"Catalog: {overview['store_count']:,} existing stores · {overview['candidate_count']:,} candidate sites",
-            pill_text="Day 18 Active",
+            pill_text="All Pages Live",
             pill_tone="green",
         )
         st.page_link("pages/1_Zone_Map.py", label="Zone Map — Polygons, Stores & Candidates", icon="🗺️")
         st.page_link("pages/2_Footfall_Analytics.py", label="Footfall Analytics — Hourly & Zone Comparison", icon="📈")
-        st.page_link("pages/3_Site_Recommendations.py", label="Site Recommendations — Scoring (Days 22–25)", icon="🏬")
+        st.page_link("pages/3_Site_Recommendations.py", label="Site Recommendations — Ranked Shortlist & Overlap", icon="🏬")
         st.caption(
             "KPI metrics distinguish raw observation pings from distinct anonymized devices and "
             "are computed in `src/geopulse/` (`EPSG:4326` ↔ `EPSG:32643`)."
