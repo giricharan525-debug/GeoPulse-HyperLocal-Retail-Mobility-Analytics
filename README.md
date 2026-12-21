@@ -1,104 +1,153 @@
-# GeoPulse-HyperLocal-Retail-Mobility-Analytics
-**GeoPulse – Hyper-Local Retail Mobility Analytics | Infotact Solutions Internship Project**
+# GeoPulse — Hyper-Local Retail Mobility Analytics
 
-GeoPulse is a geospatial decision-support prototype that helps retailers explore commercial zones, hourly footfall patterns, and candidate store locations.
+**GeoPulse** is an open-source geospatial decision-support prototype built with Python, GeoPandas, Shapely, Plotly, Folium, and Streamlit. It connects spatial zone polygons, GPS mobility observations, existing retail outlets, and candidate store locations into an explainable site-selection workflow.
 
-## Core Capabilities
-- Commercial, residential, industrial, and mixed-use zone visualization
-- Point-in-polygon assignment of mobility observations
-- Hourly footfall aggregation and zone comparisons
-- Existing-store and candidate-site mapping
-- Explainable store suitability scoring with configurable weights
-- Estimated proximity/shared-traffic risk indicators
+> **Synthetic Data & Methodological Notice:**
+> - All datasets in `data/sample/` (covering **Delhi**: Connaught Place, Karol Bagh, and Lajpat Nagar) are **synthetic/simulated** for prototyping—never present generated counts as measured city pedestrian volume or real store sales.
+> - **Point-in-Polygon ≠ Store Visit:** GPS pings inside a zone reflect spatial observation density, not confirmed store entry or purchases.
+> - **Overlap ≠ Sales Cannibalization:** Proximity and `500 m` buffer intersections with existing stores are explicitly labelled as **estimated overlap risk proxies**, not proven lost revenue.
 
-## Data Notice
-The repository demo data (covering **Delhi**: Connaught Place, Karol Bagh, and Lajpat Nagar) is **synthetic** unless a dataset is explicitly identified otherwise. Synthetic observations must not be interpreted as measured pedestrian traffic, unique visitors, or actual customer purchases.
+---
 
-## Project Structure
+## Problem & Solution
+
+Retail expansion teams often rely on static census or neighborhood aggregates that miss how foot traffic shifts across hours of the day, and overlook whether a proposed outlet crowds the trade area of an existing brand store.
+
+GeoPulse solves this with a transparent end-to-end geospatial workflow:
+1. **Zone Mapping (`EPSG:4326`) & Area Calculation (`EPSG:32643`):** Validates `commercial`, `mixed-use`, `residential`, and `industrial` polygons, repairs invalid geometries, and computes accurate metric areas (`km²`).
+2. **Point-in-Polygon Spatial Join:** Assigns `60,000` mobility GPS pings to zones 1-to-1 without boundary double-counting while retaining any unmatched observations for QA.
+3. **Footfall Analytics & Multi-Zone Comparison:** Aggregates hourly/daily observation density and deduplicated device counts, preserves zero-traffic zones (`Z004`–`Z008`), detects flat/uniform hourly sampling, and compares 2+ zones side by side.
+4. **Interactive Zone & Site Overlays:** Renders zone polygons alongside distinct layers for `150` existing stores (`30` own, `120` competitor) and `8` candidate sites (`C001`–`C008`), synchronized with Zone Type, Date, and Hour filters.
+5. **Explainable Suitability Scoring & Overlap Proxies:** Scores candidate sites (`0–100`) across 5 configurable factors (`zone_suitability`, `footfall_level`, `own_store_distance`, `competitor_context`, `rent_cost`), tracks missing factors explicitly, calculates `EPSG:32643` brand overlap risk proxies, and ranks sites with plain-English rationales.
+
+---
+
+## Dashboard Screenshots (`docs/screenshots/`)
+
+| Overview Dashboard (KPIs, Hourly & Daily Trends) | Interactive Zone Map + Store & Candidate Layers |
+| :---: | :---: |
+| ![Overview Dashboard](docs/screenshots/day21_overview_dashboard.png) | ![Interactive Zone Map](docs/screenshots/day21_zone_map_overlays.png) |
+
+| Footfall Analytics & Multi-Zone Comparison | Candidate Site Recommendations & Breakdown |
+| :---: | :---: |
+| ![Footfall & Zone Comparison](docs/screenshots/day21_footfall_zone_comparison.png) | ![Site Recommendations](docs/screenshots/day28_site_recommendations.png) |
+
+*(An earlier Day 21 Week 4 placeholder screenshot also remains at [day21_site_recommendations_preview.png](docs/screenshots/day21_site_recommendations_preview.png); [day28_site_recommendations.png](docs/screenshots/day28_site_recommendations.png) shows the full Day 25–26 Recommendation View. Headless browser verification of every individual sidebar filter click is covered via Streamlit `AppTest` in `tests/test_dashboard_smoke.py`.)*
+
+---
+
+## Repository Architecture
+
 ```text
 geopulse/
 ├── README.md
 ├── LICENSE
 ├── .gitignore
-├── pyproject.toml
-├── requirements.txt
 ├── .env.example
-├── PROJECT_SCOPE.md
-├── PROJECT_NOTES.md
+├── .streamlit/config.toml            # Light SaaS theme & Streamlit config
+├── pyproject.toml                    # Package metadata (`src/` layout) & pytest settings
+├── requirements.txt                  # Core geospatial, dashboard, and test dependencies
+├── PROJECT_SCOPE.md                  # MVP problem statement, scope, and milestone checklist
+├── PROJECT_NOTES.md                  # Synthetic data, privacy, CRS, and proxy guardrails
+├── SCORING_METHODOLOGY.md            # 0–100 normalization, missing-factor rules & thresholds
 ├── docs/
 │   ├── GeoPulse_30_Day_Project_Roadmap.docx
-│   ├── data_dictionary.md
-│   ├── methodology.md
-│   └── screenshots/
+│   ├── architecture.md               # End-to-end data flow, CRS discipline & UI caching
+│   ├── data_dictionary.md            # Input/sample schemas & processed pipeline outputs
+│   ├── methodology.md                # Spatial join, aggregation, KPI & comparison methods
+│   ├── limitations.md                # Synthetic sampling, proxy & barrier caveats
+│   └── screenshots/                  # Captured dashboard screenshots
 ├── data/
-│   ├── raw/
-│   ├── processed/
-│   └── sample/
+│   ├── raw/                          # Untracked raw/generated CSVs
+│   ├── processed/                    # Untracked pipeline CSV exports
+│   └── sample/                       # Committed synthetic Delhi demo datasets
+│       ├── zones.geojson
+│       ├── mobility_points.csv
+│       ├── stores.csv
+│       └── candidate_sites.csv
 ├── notebooks/
-│   ├── GeoPulse_Store_Dataset.ipynb
+│   ├── GeoPulse_Store_Dataset.ipynb  # Original synthetic Delhi generator notebook
 │   ├── 01_data_exploration.ipynb
 │   ├── 02_zone_validation.ipynb
 │   └── 03_footfall_analysis.ipynb
 ├── src/geopulse/
-│   ├── __init__.py
-│   ├── config.py
-│   ├── data/
-│   │   ├── prepare_datasets.py
-│   │   ├── validate_data.py
-│   │   └── load_data.py
-│   ├── spatial/
-│   │   ├── zone_detection.py
-│   │   └── spatial_join.py
-│   ├── analytics/
-│   │   ├── footfall.py
-│   │   ├── zone_summary.py
-│   │   └── pipeline.py
-│   ├── recommendation/
-│   └── utils/
-│       └── logging_config.py
+│   ├── __init__.py                   # Package metadata & lazy `run_geopulse_pipeline` export
+│   ├── config.py                     # Paths, CRS (`EPSG:4326` / `EPSG:32643`), weights
+│   ├── pipeline.py                   # Full end-to-end CLI & Python orchestrator
+│   ├── data/                         # `prepare_datasets.py`, `validate_data.py`, `load_data.py`
+│   ├── spatial/                      # `zone_detection.py`, `spatial_join.py`
+│   ├── analytics/                    # `footfall.py`, `zone_summary.py`, `pipeline.py`
+│   ├── recommendation/               # `scoring.py`, `overlap.py`, `ranking.py`
+│   └── utils/                        # `logging_config.py`
 ├── app/
-│   ├── streamlit_app.py
-│   ├── ui_shared.py
+│   ├── streamlit_app.py              # Overview page (KPIs, hourly/daily charts, signals)
+│   ├── ui_shared.py                  # SaaS CSS theme, cached data bundle, shared charts
 │   └── pages/
-│       ├── 1_Zone_Map.py
-│       ├── 2_Footfall_Analytics.py
-│       └── 3_Site_Recommendations.py
+│       ├── 1_Zone_Map.py             # Folium EPSG:4326 map + store & candidate overlays
+│       ├── 2_Footfall_Analytics.py   # Filtered hourly demand + multi-zone comparison
+│       └── 3_Site_Recommendations.py # Configurable weights, ranked shortlist & breakdown
 ├── tests/
 │   ├── test_data_validation.py
 │   ├── test_spatial_join.py
 │   ├── test_footfall.py
+│   ├── test_scoring.py
+│   ├── test_overlap.py
+│   ├── test_end_to_end.py
+│   ├── test_edge_cases.py
 │   └── test_dashboard_smoke.py
 └── outputs/
     ├── figures/
-    └── reports/
-        └── daily_completion_report.md
+    └── reports/                      # Daily progress & Day 27 edge-case test reports
 ```
 
-## Setup (Local Python Environment)
-1. Create and activate a virtual environment (Python 3.11+):
+---
+
+## Quickstart (Fresh Local Environment)
+
+1. **Create and activate a virtual environment (Python 3.11+):**
    ```powershell
    python -m venv .venv
    .\.venv\Scripts\Activate.ps1
    ```
-2. Install dependencies and the local `geopulse` package:
+   *(On macOS/Linux: `python3 -m venv .venv && source .venv/bin/activate`)*
+
+2. **Install dependencies and editable `geopulse` package:**
    ```powershell
    pip install -r requirements.txt
    pip install --no-deps -e .
    ```
-3. Verify core imports:
-   ```powershell
-   python -c "import pandas, numpy, geopandas, shapely, streamlit, plotly, pydeck, folium, pytest, geopulse; print('Imports OK')"
-   ```
-4. Run data validation, the Week 2 pipeline, and the test suite:
+
+3. **Run data validation & the end-to-end pipeline:**
    ```powershell
    python -m geopulse.data.validate_data
-   python -m geopulse.analytics.pipeline
+   python -m geopulse.pipeline
+   ```
+   Outputs (`points_with_zones.csv`, `zone_footfall_hourly.csv`, `daily_footfall.csv`, `zone_summary.csv`, `zone_type_summary.csv`, `candidate_recommendations.csv`) are saved to `data/processed/`.
+
+4. **Run automated checks & test suite:**
+   ```powershell
+   python -m compileall -q app src/geopulse
    pytest -v
    ```
-5. Launch the Streamlit dashboard locally:
+
+5. **Launch the Streamlit dashboard locally:**
    ```powershell
    streamlit run app/streamlit_app.py
    ```
+   Open **http://localhost:8501** in your browser and switch across **Overview**, **Zone Map**, **Footfall Analytics**, and **Site Recommendations**.
+
+---
+
+## Documentation Index
+
+- [PROJECT_SCOPE.md](PROJECT_SCOPE.md) — Problem statement, target users, MVP scope, and milestone checklist
+- [PROJECT_NOTES.md](PROJECT_NOTES.md) — Privacy, synthetic-data, CRS, and proxy guardrails
+- [SCORING_METHODOLOGY.md](SCORING_METHODOLOGY.md) — Suitability factors, `0–100` normalization, missing-factor handling, and recommendation thresholds
+- [docs/architecture.md](docs/architecture.md) — Data pipeline, CRS separation, module layout, and Streamlit caching design
+- [docs/data_dictionary.md](docs/data_dictionary.md) — Sample input schemas and processed CSV output columns
+- [docs/methodology.md](docs/methodology.md) — Spatial validation, 1-to-1 spatial join, hourly aggregation, and baseline findings
+- [docs/limitations.md](docs/limitations.md) — Synthetic sampling nuances, proxy caveats, and technical limits
+- [outputs/reports/day_27_edge_case_test_report.md](outputs/reports/day_27_edge_case_test_report.md) — Edge-case test matrix and bug fixes
 
 ## Project Status
-30-day development plan — **Days 1–16 completed** (Weeks 1 & 2 complete + Day 15 Streamlit skeleton + Day 16 Interactive Zone Map). See [PROJECT_SCOPE.md](PROJECT_SCOPE.md), [PROJECT_NOTES.md](PROJECT_NOTES.md), and [outputs/reports/daily_completion_report.md](outputs/reports/daily_completion_report.md) for details.
+30-day development plan — **Days 1–28 completed** (data engineering, spatial pipeline, full Streamlit dashboard with overlays/filters/comparison/scoring/overlap ranking, edge-case hardening, and complete documentation). Remaining steps: Day 29 deployment prep and Day 30 `v1.0.0` release review.

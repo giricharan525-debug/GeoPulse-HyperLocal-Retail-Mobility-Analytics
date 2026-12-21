@@ -16,7 +16,7 @@ Format: GeoJSON (`EPSG:4326`, WGS 84 polygons) | Rows: `8`
 | `zone_type` | `string` | Land-use category | `commercial`, `mixed-use`, `residential`, `industrial` |
 | `area_name` | `string` | Neighbourhood/hub label | e.g., `Connaught Place`, `Karol Bagh`, `Lajpat Nagar` |
 | `source_type` | `string` | Data provenance indicator | `"synthetic"` |
-| `geometry` | `Polygon` | Zone boundary polygon in WGS 84 | Valid, non-empty, non-overlapping |
+| `geometry` | `Polygon` | Zone boundary polygon in WGS 84 | Valid, non-empty, no interior polygon overlaps (touching borders allowed) |
 
 ---
 
@@ -29,7 +29,7 @@ Format: CSV | Rows: `60,000` (`100` devices × `30` days × `20` pings/day)
 | `device_id` | `string` | Anonymized synthetic device ID | `D001`–`D100` |
 | `timestamp` | `datetime` | Observation timestamp (`YYYY-MM-DD HH:MM:SS`) | Parseable datetime (`2025-01-01` to `2025-01-30`) |
 | `date` | `string` | Calendar date (`YYYY-MM-DD`) | `2025-01-01` to `2025-01-30` |
-| `hour` | `integer` | Hour of day (24-hour clock) | `0–23` (synthetic data spans `9–20`) |
+| `hour` | `integer` | Hour of day (24-hour clock) | `0–23` (synthetic sample spans `9–20`) |
 | `latitude` | `float` | Latitude in decimal degrees (`EPSG:4326`) | `-90.0` to `90.0` |
 | `longitude` | `float` | Longitude in decimal degrees (`EPSG:4326`) | `-180.0` to `180.0` |
 | `source_type` | `string` | Data provenance indicator | `"synthetic"` |
@@ -75,6 +75,15 @@ Generated directly in the original notebook column format from `notebooks/GeoPul
 
 ---
 
-## 3. Downstream Processed Tables (Weeks 2 & 4)
-- **`zone_footfall_hourly`:** `zone_id`, `date`, `hour`, `observation_count` (and optional `unique_device_count`)
-- **`site_scores`:** `candidate_id`, normalized factor scores (`0–100`), `total_score`, and `overlap_risk_indicator` (labelled as an estimated proximity proxy)
+## 3. Pipeline Processed Outputs (`data/processed/`, Untracked)
+Generated when running `python -m geopulse.pipeline` (`src/geopulse/pipeline.py`):
+
+| Output File | Granularity | Key Fields |
+| :--- | :--- | :--- |
+| `points_with_zones.csv` | 1 row per GPS ping | Raw mobility columns + assigned `zone_id`, `zone_name`, `zone_type` (1-to-1 row deduplicated) |
+| `unmatched_points.csv` | 1 row per outside ping | Same columns for points falling outside all polygons (`0` rows on sample baseline) |
+| `zone_footfall_hourly.csv` | `(zone_id, date, hour)` | `zone_id`, `zone_name`, `zone_type`, `date`, `hour`, `observation_count`, `unique_device_count` |
+| `daily_footfall.csv` | `(zone_id, date)` | `zone_id`, `zone_name`, `zone_type`, `date`, `daily_observations`, `active_hours`, `avg_hourly_observations` |
+| `zone_summary.csv` | 1 row per zone (`8` rows) | `zone_id`, `zone_name`, `zone_type`, `area_km2`, `total_observations`, `active_days`, `avg_daily_observations`, `avg_hourly_observations`, `peak_hour`, `peak_hour_observations`, `observations_per_km2` |
+| `zone_type_summary.csv` | 1 row per `zone_type` (`4` rows) | `zone_type`, `zones_in_catalog`, `zones_with_traffic`, `total_observations`, `share_of_observations_pct`, `avg_hourly_observations`, `peak_hour` |
+| `candidate_recommendations.csv` | 1 row per candidate (`8` rows) | `rank`, `candidate_id`, `zone_id`, `*_score`, `*_contribution`, `total_score`, `available_weight_pct`, `missing_factors`, `score_status`, `nearest_own_store_m`, `competitors_within_500m`, `own_buffer_overlap_pct`, `same_zone_own_stores`, `overlap_risk_proxy`, `recommendation_label`, `recommendation_rationale`, `overlap_explanation` |
