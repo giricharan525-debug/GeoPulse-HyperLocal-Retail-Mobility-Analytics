@@ -12,7 +12,6 @@ APP_DIR = Path(__file__).resolve().parents[1]
 if str(APP_DIR) not in sys.path:
     sys.path.insert(0, str(APP_DIR))
 
-from geopulse.analytics.zone_summary import compare_zones
 from ui_shared import (
     apply_geopulse_filters,
     build_hourly_traffic_figure,
@@ -27,6 +26,7 @@ from ui_shared import (
     render_sidebar_filters,
     render_synthetic_banner,
 )
+from geopulse.analytics.zone_summary import compare_zones
 
 configure_page("Footfall Analytics", page_icon="📈")
 

@@ -361,6 +361,40 @@ def test_day25_site_recommendations_page_and_missing_states(tmp_path: Path) -> N
     assert len(at.warning) >= 2
 
 
+def test_day29_deployment_readiness_and_import_safety() -> None:
+    import ast
+    import re
+
+    repo_root = Path(__file__).resolve().parents[1]
+    assert (repo_root / "requirements.txt").exists()
+    assert (repo_root / ".streamlit" / "config.toml").exists()
+    assert (repo_root / "docs" / "deployment.md").exists()
+
+    gitignore_txt = (repo_root / ".gitignore").read_text(encoding="utf-8")
+    for pattern in (".venv/", ".env", ".streamlit/secrets.toml", "data/raw/*", "data/processed/*"):
+        assert pattern in gitignore_txt, f"Missing .gitignore rule: {pattern}"
+
+    # No hardcoded local developer paths in src/ or app/
+    for folder in (repo_root / "src", repo_root / "app"):
+        for py_file in folder.rglob("*.py"):
+            content = py_file.read_text(encoding="utf-8")
+            assert not re.search(r"[A-Za-z]:\\\\|GIRI CHARAN|OneDrive", content), f"Hardcoded path in {py_file}"
+
+    # Every Streamlit page must import ui_shared before geopulse so src/ resolves on Streamlit Cloud
+    page_files = [
+        APP_DIR / "streamlit_app.py",
+        APP_DIR / "pages" / "1_Zone_Map.py",
+        APP_DIR / "pages" / "2_Footfall_Analytics.py",
+        APP_DIR / "pages" / "3_Site_Recommendations.py",
+    ]
+    for page_file in page_files:
+        tree = ast.parse(page_file.read_text(encoding="utf-8"))
+        mods = [node.module for node in ast.walk(tree) if isinstance(node, ast.ImportFrom) and node.module]
+        ui_idx = mods.index("ui_shared")
+        gp_indices = [i for i, m in enumerate(mods) if m == "geopulse" or m.startswith("geopulse.")]
+        assert all(ui_idx < gi for gi in gp_indices), f"{page_file.name} imports geopulse before ui_shared"
+
+
 
 
 

@@ -16,12 +16,6 @@ APP_DIR = Path(__file__).resolve().parents[1]
 if str(APP_DIR) not in sys.path:
     sys.path.insert(0, str(APP_DIR))
 
-from geopulse.spatial.zone_detection import (
-    CANDIDATE_SITE_COLOR,
-    ZONE_TYPE_COLORS,
-    get_store_color,
-    get_zone_color,
-)
 from ui_shared import (
     apply_geopulse_filters,
     configure_page,
@@ -33,6 +27,12 @@ from ui_shared import (
     render_page_header,
     render_sidebar_filters,
     render_synthetic_banner,
+)
+from geopulse.spatial.zone_detection import (
+    CANDIDATE_SITE_COLOR,
+    ZONE_TYPE_COLORS,
+    get_store_color,
+    get_zone_color,
 )
 
 configure_page("Zone Map", page_icon="🗺️")

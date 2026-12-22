@@ -13,13 +13,6 @@ APP_DIR = Path(__file__).resolve().parents[1]
 if str(APP_DIR) not in sys.path:
     sys.path.insert(0, str(APP_DIR))
 
-from geopulse.config import DEFAULT_SCORING_WEIGHTS
-from geopulse.recommendation.overlap import OVERLAP_PROXY_DISCLAIMER
-from geopulse.recommendation.ranking import (
-    FACTOR_LABELS,
-    RECOMMENDATION_THRESHOLD_RULES,
-)
-from geopulse.recommendation.scoring import FACTOR_KEYS
 from ui_shared import (
     build_candidate_breakdown_figure,
     configure_page,
@@ -30,6 +23,13 @@ from ui_shared import (
     render_page_header,
     render_synthetic_banner,
 )
+from geopulse.config import DEFAULT_SCORING_WEIGHTS
+from geopulse.recommendation.overlap import OVERLAP_PROXY_DISCLAIMER
+from geopulse.recommendation.ranking import (
+    FACTOR_LABELS,
+    RECOMMENDATION_THRESHOLD_RULES,
+)
+from geopulse.recommendation.scoring import FACTOR_KEYS
 
 configure_page("Site Recommendations", page_icon="🏬")
 

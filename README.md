@@ -138,6 +138,20 @@ geopulse/
 
 ---
 
+## Deployment (Streamlit Community Cloud & Headless Hosts)
+
+GeoPulse is packaged for zero-secret cloud or clean virtual-environment deployment using `requirements.txt`, `.streamlit/config.toml`, and committed `data/sample/` demo files:
+
+- **Streamlit Community Cloud:** Point **Main file path** to `app/streamlit_app.py` with Python `3.11`–`3.13`; no external API keys or OS `packages.txt` libraries are required.
+- **Headless Server Startup:**
+  ```bash
+  pip install -r requirements.txt
+  streamlit run app/streamlit_app.py --server.headless true --server.port 8501 --server.address 0.0.0.0
+  ```
+- See [docs/deployment.md](docs/deployment.md) for the complete deployment checklist, secret/data hygiene rules, and health-check steps.
+
+---
+
 ## Documentation Index
 
 - [PROJECT_SCOPE.md](PROJECT_SCOPE.md) — Problem statement, target users, MVP scope, and milestone checklist
@@ -147,7 +161,8 @@ geopulse/
 - [docs/data_dictionary.md](docs/data_dictionary.md) — Sample input schemas and processed CSV output columns
 - [docs/methodology.md](docs/methodology.md) — Spatial validation, 1-to-1 spatial join, hourly aggregation, and baseline findings
 - [docs/limitations.md](docs/limitations.md) — Synthetic sampling nuances, proxy caveats, and technical limits
+- [docs/deployment.md](docs/deployment.md) — Streamlit Cloud & clean-venv deployment checklist
 - [outputs/reports/day_27_edge_case_test_report.md](outputs/reports/day_27_edge_case_test_report.md) — Edge-case test matrix and bug fixes
 
 ## Project Status
-30-day development plan — **Days 1–28 completed** (data engineering, spatial pipeline, full Streamlit dashboard with overlays/filters/comparison/scoring/overlap ranking, edge-case hardening, and complete documentation). Remaining steps: Day 29 deployment prep and Day 30 `v1.0.0` release review.
+30-day development plan — **Days 1–29 completed** (data engineering, spatial pipeline, full Streamlit dashboard, edge-case hardening, documentation, and deployment prep). Final step: Day 30 `v1.0.0` release review.
