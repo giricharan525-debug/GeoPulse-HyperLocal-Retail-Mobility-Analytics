@@ -163,6 +163,7 @@ GeoPulse is packaged for zero-secret cloud or clean virtual-environment deployme
 - [docs/limitations.md](docs/limitations.md) — Synthetic sampling nuances, proxy caveats, and technical limits
 - [docs/deployment.md](docs/deployment.md) — Streamlit Cloud & clean-venv deployment checklist
 - [outputs/reports/day_27_edge_case_test_report.md](outputs/reports/day_27_edge_case_test_report.md) — Edge-case test matrix and bug fixes
+- [outputs/reports/v1_0_0_release_audit.md](outputs/reports/v1_0_0_release_audit.md) — Day 30 final deliverable checklist and `v1.0.0` release audit
 
 ## Project Status
-30-day development plan — **Days 1–29 completed** (data engineering, spatial pipeline, full Streamlit dashboard, edge-case hardening, documentation, and deployment prep). Final step: Day 30 `v1.0.0` release review.
+**GeoPulse `v1.0.0` Released (Days 1–30 Complete)** — Data ingestion and validation, `EPSG:4326` / `EPSG:32643` spatial processing, hourly/daily footfall analytics, 4-page interactive Streamlit dashboard (Overview, Zone Map + overlays, Footfall & Zone Comparison, Site Recommendations), `0–100` suitability scoring, overlap risk proxy indicators, 49 passing `pytest` checks, and complete documentation/deployment prep.

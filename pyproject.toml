@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "geopulse"
-version = "0.1.0"
+version = "1.0.0"
 description = "GeoPulse — Hyper-Local Retail Mobility Analytics"
 readme = "README.md"
 requires-python = ">=3.11"
