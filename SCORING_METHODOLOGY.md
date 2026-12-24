@@ -60,18 +60,18 @@ Assigned by spatially joining each candidate point (`EPSG:4326`) against `zones.
 
 ### 3.2 Footfall Level ($S_{\text{footfall}}$, default 30%)
 
-Uses observed synthetic traffic in the candidate's intersecting zone (e.g., zone `avg_daily_observations` or `total_observations` from `summarize_zones()`):
+Uses observed synthetic traffic in the candidate's intersecting zone (`total_observations` by default via `footfall_col="total_observations"` from `summarize_zones()`):
 
-- **Peer Min–Max Scaling:** Given values $x$ across the candidate/zone evaluation scope with minimum $x_{\min}$ and maximum $x_{\max}$:
+- **Zone-Catalog Min–Max Scaling (`footfall_scale_scope="zones"`, default):** Min–max bounds $x_{\min}$ and $x_{\max}$ are computed across **all valid zones in `zone_summary_df`** (falling back to candidate-row `zone_observations` only when `zone_summary_df` is unavailable or `footfall_scale_scope="candidates"` is explicitly selected). Anchoring on the full zone catalog prevents candidate scores from shifting artificially when scoring a single site or subset of sites:
   $$
   S_{\text{footfall}} =
   \begin{cases}
-  0.0 & \text{if } x_{\max} = 0 \text{ (all zones zero-traffic)} \\
-  50.0 & \text{if } x_{\max} = x_{\min} > 0 \text{ (identical non-zero traffic)} \\
-  100 \times \dfrac{x - x_{\min}}{x_{\max} - x_{\min}} & \text{otherwise}
+  0.0 & \text{if } x_{\max} = 0 \text{ (all zones in scope have zero traffic)} \\
+  50.0 & \text{if } x_{\max} = x_{\min} > 0 \text{ (all zones in scope have equal non-zero traffic)} \\
+  100 \times \dfrac{x - x_{\min}}{x_{\max} - x_{\min}} & \text{otherwise (clamped to } [0, 100]\text{)}
   \end{cases}
   $$
-- **Zero-Traffic Zones (`Z004`–`Z008`):** A site inside a defined zero-traffic zone (`C007` in `Z004`, `C008` in `Z006` in sample data) explicitly receives $S_{\text{footfall}} = 0.0$ rather than dropping the site or failing normalization.
+- **Low-Traffic & Zero-Traffic Zones:** A site inside the lowest-traffic zone in `zone_summary_df` (or any zero-traffic zone when $x_{\min} = 0$) receives $S_{\text{footfall}} = 0.0$ cleanly without dropping the site; intermediate low-to-moderate zones (`Z004`–`Z007` in the regenerated Delhi sample while `Z008` is the low-traffic zone) scale proportionally against the full zone range $[x_{\min}, x_{\max}]$.
 - **Outside Polygon:** If the candidate does not intersect any zone polygon (`zone_id` is `NA`), `footfall_level` is marked **missing** rather than assumed to be `0`.
 
 ### 3.3 Distance from Own Stores ($S_{\text{own}}$, default 20%)
@@ -88,12 +88,12 @@ Computed in **`EPSG:32643`** as Euclidean distance $d_{\text{own}}$ (in meters) 
 
 Computed in **`EPSG:32643`** from existing stores where `store_type == "competitor"` within a `500 m` trade-area radius ($n_{\text{comp},500}$):
 
-- **Baseline Saturation Scaling:** Using an illustrative saturation cap $N_{\text{cap}} = 20$ (or `max(observed_count, 1)` when larger):
+- **Fixed Saturation Cap Scaling:** Using a fixed configurable saturation cap $N_{\text{cap}} = 20$ (`competitor_saturation_cap = 20` in `scoring.py`):
   $$
   S_{\text{comp}} = 100 \times \max\left(0,\; 1 - \dfrac{n_{\text{comp},500}}{N_{\text{cap}}}\right)
   $$
   - `0` competitors within `500 m` $\rightarrow$ `100.0` (uncontested local catchment)
-  - `>= 20` competitors within `500 m` $\rightarrow$ `0.0` (heavily saturated cluster)
+  - $\ge 20$ competitors within `500 m` $\rightarrow$ `0.0` (capped saturation floor; counts above `20` do not go negative and are not dynamically rescaled)
 - If no `competitor` stores exist in `stores.csv`, `competitor_context` is marked **missing**.
 - *(Note: In some retail categories, modest competitor clustering signals proven foot-traffic demand; planners can adjust `competitor_context` weight to `0%` or modify the curve if clustering is desirable.)*
 
@@ -142,14 +142,33 @@ Interpreting `own_store_distance` and nearby store overlap requires domain judgm
 
 ---
 
-## 6. Recommendation Label Thresholds (Day 25)
+## 6. Store Overlap Risk Proxy Tiers (`overlap.py`)
+
+`compute_store_overlap_proxy()` evaluates three metric proxy signals in **`EPSG:32643`** using a default circular catchment radius $R = 500\text{ m}$ around each candidate site and own brand stores (`store_type == "own"`):
+
+1. `nearest_own_store_m` ($d_{\text{own}}$): Euclidean distance (meters) to the nearest existing own store.
+2. `own_buffer_overlap_pct` ($B_{\text{own}}$): Percentage of the candidate's $500\text{ m}$ circle overlapping the union of all existing own stores' $500\text{ m}$ circles.
+3. `same_zone_own_stores` ($Z_{\text{own}}$): Count of existing own stores intersecting the candidate's assigned zone polygon.
+
+> **Why Buffer Thresholds Are Set at `70%` and `30%` (Avoiding Distance Redundancy):** For two equal $R = 500\text{ m}$ circular buffers separated by distance $d$, a **single** own store at $d = 300\text{ m}$ already produces $62.38\%$ area overlap (and $50\%$ overlap occurs at $d = 404\text{ m}$), while a single own store at $d = 600\text{ m}$ produces $28.48\%$ overlap. Setting the earlier High buffer threshold at $50\%$ would trigger out to $404\text{ m}$ even for one store, making the `< 300 m` check completely redundant. Raising the cumulative buffer thresholds to **`70%` (High)** and **`30%` (Medium)** ensures distance thresholds capture direct single-store proximity while buffer overlap thresholds specifically capture **multi-store catchment encirclement** beyond those distances:
+
+| `overlap_risk_proxy` Tier | Exact Rule (`500 m` default catchment) | Interpretation (Proxy Only — Not Proven Lost Sales) |
+| :--- | :--- | :--- |
+| **High** | `nearest_own_store_m < 300 m` **OR** `own_buffer_overlap_pct >= 70.0%` | Direct close proximity (`< 300 m`) to an own outlet, or heavy multi-store encirclement covering $\ge 70\%$ of the $500\text{ m}$ catchment. |
+| **Medium** | Not High, **AND** (`nearest_own_store_m < 600 m` **OR** `own_buffer_overlap_pct >= 30.0%` **OR** `same_zone_own_stores > 0`) | Moderate own-store distance (`300–600 m`), multi-store buffer overlap $\ge 30\%$ beyond `600 m`, or shared zoning with an existing own outlet. |
+| **Low** | `nearest_own_store_m >= 600 m` **AND** `own_buffer_overlap_pct < 30.0%` **AND** `same_zone_own_stores == 0` | Clear metric separation (`>= 600 m`), low cumulative catchment overlap (`< 30%`), and no existing own stores in the same zone. |
+| **Unavailable** | No existing `own` stores in scope (`nearest_own_store_m` is `NaN`) | Brand overlap proxy cannot be calculated (competitor-density metrics still evaluate independently). |
+
+---
+
+## 7. Recommendation Label Thresholds (Day 25)
 
 Candidate scores (`0–100`) and proximity overlap proxy tiers (`High`, `Medium`, `Low`, `Unavailable`) map to transparent decision-support labels defined in [`src/geopulse/recommendation/ranking.py`](src/geopulse/recommendation/ranking.py):
 
 | Recommendation Label | Rule / Threshold | Interpretation |
 | :--- | :--- | :--- |
 | **High Priority Candidate** | `total_score >= 65.0` **and** `overlap_risk_proxy != "High"` | Strong composite suitability without high own-brand proximity overlap |
-| **Review with Overlap Caution** | `total_score >= 65.0` **and** `overlap_risk_proxy == "High"` | Strong zone/footfall potential paired with `< 300 m` or `>= 50%` 500 m brand buffer overlap |
+| **Review with Overlap Caution** | `total_score >= 65.0` **and** `overlap_risk_proxy == "High"` | Strong zone/footfall potential paired with `< 300 m` or `>= 70%` `500 m` brand buffer overlap |
 | **Watchlist / Secondary Option** | `50.0 <= total_score < 65.0` | Moderate composite score; evaluate strategic gaps, rent, or format fit |
 | **Deprioritize (Low Score)** | `total_score < 50.0` | Lower composite suitability under active weights |
 | **Low Coverage (Review Inputs)** | `score_status == "Low Coverage"` (`< 60%` weight available) | Insufficient factor coverage for reliable peer comparison |
@@ -157,7 +176,7 @@ Candidate scores (`0–100`) and proximity overlap proxy tiers (`High`, `Medium`
 
 ---
 
-## 7. Implementation Modules (Days 23–25)
+## 8. Implementation Modules (Days 23–25)
 
 - **Day 23:** [`src/geopulse/recommendation/scoring.py`](src/geopulse/recommendation/scoring.py) — `0–100` normalization, configurable weighted scoring, and missing-factor tracking.
 - **Day 24:** [`src/geopulse/recommendation/overlap.py`](src/geopulse/recommendation/overlap.py) — `EPSG:32643` store-distance and shared-zone/buffer overlap proxy calculations with explicit proxy explanations.

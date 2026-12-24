@@ -148,6 +148,74 @@ def test_delhi_sample_overlap_proxy_end_to_end() -> None:
     # Hub candidates inside CP/Karol Bagh/Lajpat Nagar have high proximity overlap
     assert overlap_df.loc["C001", "overlap_risk_proxy"] == "High"
     assert overlap_df.loc["C003", "overlap_risk_proxy"] == "High"
-    # C008 in quiet residential Z006 (~991 m from own stores) has Low overlap risk
+    # C007 (625.2 m from nearest own store, 28.7% < 30% buffer overlap, Z004) and C008 (~991 m, Z006) are Low
+    assert overlap_df.loc["C007", "overlap_risk_proxy"] == "Low"
     assert overlap_df.loc["C008", "overlap_risk_proxy"] == "Low"
-    assert overlap_df.loc["C008", "zone_total_observations"] == 0
+    assert int(overlap_df.loc["C008", "zone_total_observations"]) > 0
+
+
+def test_overlap_tier_thresholds_avoid_distance_redundancy() -> None:
+    # Single store at ~350 m has ~56.4% 500 m buffer overlap: must be Medium (not High),
+    # proving < 300 m is not made redundant by the buffer-overlap condition.
+    zones_gdf = gpd.GeoDataFrame(
+        {"zone_id": ["Z1", "Z2"], "zone_name": ["Hub", "Outer"], "zone_type": ["commercial", "mixed-use"]},
+        geometry=[
+            Polygon([(77.190, 28.600), (77.210, 28.600), (77.210, 28.610), (77.190, 28.610), (77.190, 28.600)]),
+            Polygon([(77.210, 28.600), (77.230, 28.600), (77.230, 28.610), (77.210, 28.610), (77.210, 28.600)]),
+        ],
+        crs=CRS_GEOGRAPHIC,
+    )
+    # Candidate sits inside Z2 at (77.2150, 28.6050)
+    candidates = gpd.GeoDataFrame(
+        {"candidate_id": ["C_TEST"], "candidate_name": ["Boundary Check"], "area_name": ["Outer"]},
+        geometry=[Point(77.2150, 28.6050)],
+        crs=CRS_GEOGRAPHIC,
+    )
+
+    # Case 1: Single own store in Z1 ~350 m west (~0.00357 deg lon) -> 56.4% overlap < 70% -> Medium
+    one_store_350m = gpd.GeoDataFrame(
+        {"store_id": ["S1"], "store_type": ["own"]},
+        geometry=[Point(77.21142, 28.6050)],
+        crs=CRS_GEOGRAPHIC,
+    )
+    res_one_350 = compute_store_overlap_proxy(candidates, stores_gdf=one_store_350m, zones_gdf=zones_gdf).iloc[0]
+    assert 300.0 <= float(res_one_350["nearest_own_store_m"]) < 400.0
+    assert 50.0 <= float(res_one_350["own_buffer_overlap_pct"]) < 70.0
+    assert res_one_350["overlap_risk_proxy"] == "Medium"
+
+    # Case 2: Two own stores on opposite sides at ~350 m (cumulative overlap >= 70%) -> High
+    two_stores_350m = gpd.GeoDataFrame(
+        {"store_id": ["S1", "S2"], "store_type": ["own", "own"]},
+        geometry=[Point(77.21142, 28.6050), Point(77.21858, 28.6050)],
+        crs=CRS_GEOGRAPHIC,
+    )
+    res_two_350 = compute_store_overlap_proxy(candidates, stores_gdf=two_stores_350m, zones_gdf=zones_gdf).iloc[0]
+    assert float(res_two_350["nearest_own_store_m"]) >= 300.0
+    assert float(res_two_350["own_buffer_overlap_pct"]) >= 70.0
+    assert res_two_350["overlap_risk_proxy"] == "High"
+
+    # Case 3: Single own store in Z1 ~625 m west (~26% < 30%, different zone) -> Low;
+    # two opposing own stores at ~625 m (cumulative overlap >= 30%) -> Medium
+    one_store_625m = gpd.GeoDataFrame(
+        {"store_id": ["S1"], "store_type": ["own"]},
+        geometry=[Point(77.2086, 28.6050)],
+        crs=CRS_GEOGRAPHIC,
+    )
+    res_one_625 = compute_store_overlap_proxy(candidates, stores_gdf=one_store_625m, zones_gdf=zones_gdf).iloc[0]
+    assert float(res_one_625["nearest_own_store_m"]) >= 600.0
+    assert float(res_one_625["own_buffer_overlap_pct"]) < 30.0
+    assert int(res_one_625["same_zone_own_stores"]) == 0
+    assert res_one_625["overlap_risk_proxy"] == "Low"
+
+    two_stores_625m = gpd.GeoDataFrame(
+        {"store_id": ["S1", "S2"], "store_type": ["own", "own"]},
+        geometry=[Point(77.2086, 28.6050), Point(77.2214, 28.6050)],
+        crs=CRS_GEOGRAPHIC,
+    )
+    res_two_625 = compute_store_overlap_proxy(candidates, stores_gdf=two_stores_625m, zones_gdf=zones_gdf).iloc[0]
+    assert float(res_two_625["nearest_own_store_m"]) >= 600.0
+    assert float(res_two_625["own_buffer_overlap_pct"]) >= 30.0
+    assert res_two_625["overlap_risk_proxy"] == "Medium"
+
+    with pytest.raises(ValueError, match="Buffer overlap thresholds"):
+        compute_store_overlap_proxy(candidates, high_buffer_overlap_pct=20.0, medium_buffer_overlap_pct=30.0)

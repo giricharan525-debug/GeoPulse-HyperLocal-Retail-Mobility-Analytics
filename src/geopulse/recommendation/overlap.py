@@ -26,6 +26,12 @@ logger = get_logger(__name__)
 DEFAULT_CATCHMENT_RADIUS_M = 500.0
 DEFAULT_HIGH_OVERLAP_DISTANCE_M = 300.0
 DEFAULT_MEDIUM_OVERLAP_DISTANCE_M = 600.0
+# For equal 500 m circular catchments, a single store at 300 m already overlaps
+# 62.38% of area (and 28.48% at 600 m). Setting High >= 70% and Medium >= 30%
+# ensures distance rules catch single-store proximity while buffer-% rules
+# specifically catch multi-store catchment encirclement beyond those distances.
+DEFAULT_HIGH_BUFFER_OVERLAP_PCT = 70.0
+DEFAULT_MEDIUM_BUFFER_OVERLAP_PCT = 30.0
 OVERLAP_PROXY_METRIC_LABEL = (
     "Proximity & shared-zone overlap risk proxy (not proven sales cannibalization)"
 )
@@ -115,16 +121,25 @@ def _classify_own_overlap_risk(
     same_zone_own: int | Any,
     high_distance_m: float,
     medium_distance_m: float,
+    high_buffer_overlap_pct: float = DEFAULT_HIGH_BUFFER_OVERLAP_PCT,
+    medium_buffer_overlap_pct: float = DEFAULT_MEDIUM_BUFFER_OVERLAP_PCT,
 ) -> str:
-    """Classify estimated brand catchment overlap risk tier from metric proxy inputs."""
+    """Classify estimated brand catchment overlap risk tier from metric proxy inputs.
+
+    Tiers (for default 500 m catchment):
+    - Unavailable: no own stores available in scope.
+    - High: nearest_own_m < 300 m OR cumulative own 500 m buffer overlap >= 70%.
+    - Medium: not High, and (nearest_own_m < 600 m OR buffer overlap >= 30% OR same_zone_own > 0).
+    - Low: nearest_own_m >= 600 m AND buffer overlap < 30% AND same_zone_own == 0.
+    """
     if pd.isna(nearest_own_m):
         return "Unavailable"
     buf_pct = 0.0 if pd.isna(own_buffer_pct) else float(own_buffer_pct)
     same_z = 0 if pd.isna(same_zone_own) else int(same_zone_own)
 
-    if nearest_own_m < high_distance_m or buf_pct >= 50.0:
+    if nearest_own_m < high_distance_m or buf_pct >= high_buffer_overlap_pct:
         return "High"
-    if nearest_own_m < medium_distance_m or buf_pct >= 20.0 or same_z > 0:
+    if nearest_own_m < medium_distance_m or buf_pct >= medium_buffer_overlap_pct or same_z > 0:
         return "Medium"
     return "Low"
 
@@ -182,6 +197,8 @@ def compute_store_overlap_proxy(
     catchment_radius_m: float = DEFAULT_CATCHMENT_RADIUS_M,
     high_risk_distance_m: float = DEFAULT_HIGH_OVERLAP_DISTANCE_M,
     medium_risk_distance_m: float = DEFAULT_MEDIUM_OVERLAP_DISTANCE_M,
+    high_buffer_overlap_pct: float = DEFAULT_HIGH_BUFFER_OVERLAP_PCT,
+    medium_buffer_overlap_pct: float = DEFAULT_MEDIUM_BUFFER_OVERLAP_PCT,
     geographic_crs: str = CRS_GEOGRAPHIC,
     projected_crs: str = CRS_PROJECTED,
 ) -> pd.DataFrame:
@@ -203,6 +220,10 @@ def compute_store_overlap_proxy(
         raise ValueError("catchment_radius_m must be positive.")
     if high_risk_distance_m < 0.0 or medium_risk_distance_m < high_risk_distance_m:
         raise ValueError("Distance thresholds must satisfy 0 <= high_risk_distance_m <= medium_risk_distance_m.")
+    if not (0.0 <= medium_buffer_overlap_pct <= high_buffer_overlap_pct <= 100.0):
+        raise ValueError(
+            "Buffer overlap thresholds must satisfy 0 <= medium_buffer_overlap_pct <= high_buffer_overlap_pct <= 100."
+        )
 
     if candidates_gdf.empty:
         return pd.DataFrame(columns=OUTPUT_COLUMNS)
@@ -369,6 +390,8 @@ def compute_store_overlap_proxy(
             same_zone_own=same_z_own,
             high_distance_m=high_risk_distance_m,
             medium_distance_m=medium_risk_distance_m,
+            high_buffer_overlap_pct=high_buffer_overlap_pct,
+            medium_buffer_overlap_pct=medium_buffer_overlap_pct,
         )
         comp_density_tier = _classify_competitive_density(comp_within)
 

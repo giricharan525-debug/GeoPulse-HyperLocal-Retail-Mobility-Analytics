@@ -11,7 +11,9 @@ import pandas as pd
 from geopulse.config import CRS_GEOGRAPHIC, CRS_PROJECTED
 from geopulse.recommendation.overlap import (
     DEFAULT_CATCHMENT_RADIUS_M,
+    DEFAULT_HIGH_BUFFER_OVERLAP_PCT,
     DEFAULT_HIGH_OVERLAP_DISTANCE_M,
+    DEFAULT_MEDIUM_BUFFER_OVERLAP_PCT,
     DEFAULT_MEDIUM_OVERLAP_DISTANCE_M,
     compute_store_overlap_proxy,
 )
@@ -47,7 +49,7 @@ RECOMMENDATION_THRESHOLD_RULES: list[dict[str, str]] = [
         "label": "Review with Overlap Caution",
         "rule": f"Total Score >= {HIGH_PRIORITY_SCORE_THRESHOLD:.0f} and Overlap Risk Proxy is High",
         "tone": "amber",
-        "guidance": "High demand/zoning score, but <300 m or >=50% 500 m buffer overlap with own stores requires format/cannibalization review.",
+        "guidance": "High demand/zoning score, but <300 m or >=70% 500 m buffer overlap with own stores requires format/cannibalization review.",
     },
     {
         "label": "Watchlist / Secondary Option",
@@ -168,6 +170,7 @@ def rank_and_explain_candidates(
     weights: Mapping[str, float] | None = None,
     zone_type_scores: Mapping[str, float] | None = None,
     footfall_col: str = "total_observations",
+    footfall_scale_scope: str = "zones",
     own_low_overlap_m: float = DEFAULT_OWN_LOW_OVERLAP_M,
     own_high_clearance_m: float = DEFAULT_OWN_HIGH_CLEARANCE_M,
     competitor_radius_m: float = DEFAULT_COMPETITOR_RADIUS_M,
@@ -175,6 +178,8 @@ def rank_and_explain_candidates(
     catchment_radius_m: float = DEFAULT_CATCHMENT_RADIUS_M,
     high_risk_distance_m: float = DEFAULT_HIGH_OVERLAP_DISTANCE_M,
     medium_risk_distance_m: float = DEFAULT_MEDIUM_OVERLAP_DISTANCE_M,
+    high_buffer_overlap_pct: float = DEFAULT_HIGH_BUFFER_OVERLAP_PCT,
+    medium_buffer_overlap_pct: float = DEFAULT_MEDIUM_BUFFER_OVERLAP_PCT,
     missing_mode: str = "renormalize",
     min_weight_coverage: float = DEFAULT_MIN_WEIGHT_COVERAGE,
     geographic_crs: str = CRS_GEOGRAPHIC,
@@ -201,6 +206,7 @@ def rank_and_explain_candidates(
         weights=weights,
         zone_type_scores=zone_type_scores,
         footfall_col=footfall_col,
+        footfall_scale_scope=footfall_scale_scope,
         own_low_overlap_m=own_low_overlap_m,
         own_high_clearance_m=own_high_clearance_m,
         competitor_radius_m=competitor_radius_m,
@@ -218,6 +224,8 @@ def rank_and_explain_candidates(
         catchment_radius_m=catchment_radius_m,
         high_risk_distance_m=high_risk_distance_m,
         medium_risk_distance_m=medium_risk_distance_m,
+        high_buffer_overlap_pct=high_buffer_overlap_pct,
+        medium_buffer_overlap_pct=medium_buffer_overlap_pct,
         geographic_crs=geographic_crs,
         projected_crs=projected_crs,
     )

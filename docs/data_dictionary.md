@@ -21,7 +21,7 @@ Format: GeoJSON (`EPSG:4326`, WGS 84 polygons) | Rows: `8`
 ---
 
 ### 1.2 `mobility_points.csv` — Synthetic GPS Mobility Pings
-Format: CSV | Rows: `60,000` (`100` devices × `30` days × `20` pings/day)
+Format: CSV | Rows: `59,765` (`100` devices × `30` days × `15–19` weekday / `25–31` weekend pings/day, `RANDOM_SEED = 42`)
 
 | Field | Type | Description | Constraints / Values |
 | :--- | :--- | :--- | :--- |

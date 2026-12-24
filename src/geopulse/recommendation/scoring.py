@@ -44,6 +44,7 @@ DEFAULT_OWN_HIGH_CLEARANCE_M = 1000.0
 DEFAULT_COMPETITOR_RADIUS_M = 500.0
 DEFAULT_COMPETITOR_SATURATION_CAP = 20
 DEFAULT_MIN_WEIGHT_COVERAGE = 0.60
+VALID_FOOTFALL_SCALE_SCOPES = {"zones", "candidates"}
 
 
 def normalize_scoring_weights(
@@ -187,6 +188,7 @@ def score_candidate_sites(
     weights: Mapping[str, float] | None = None,
     zone_type_scores: Mapping[str, float] | None = None,
     footfall_col: str = "total_observations",
+    footfall_scale_scope: str = "zones",
     own_low_overlap_m: float = DEFAULT_OWN_LOW_OVERLAP_M,
     own_high_clearance_m: float = DEFAULT_OWN_HIGH_CLEARANCE_M,
     competitor_radius_m: float = DEFAULT_COMPETITOR_RADIUS_M,
@@ -210,12 +212,21 @@ def score_candidate_sites(
         Existing store locations GeoDataFrame with ``store_type`` (``own`` / ``competitor``).
     weights:
         Optional override weights matching ``DEFAULT_SCORING_WEIGHTS`` keys.
+    footfall_scale_scope:
+        ``"zones"`` (default: scale footfall min-max bounds across all zones in
+        ``zone_summary_df``, falling back to candidate values when unavailable) or
+        ``"candidates"`` (scale purely across candidate rows' ``zone_observations``).
     missing_mode:
         ``"renormalize"`` (rescale available factor weights) or ``"strict"``
         (mark candidates with any missing factor as ``"Incomplete"`` and ``total_score = NA``).
     """
     if missing_mode not in {"renormalize", "strict"}:
         raise ValueError(f"Unsupported missing_mode '{missing_mode}'. Expected 'renormalize' or 'strict'.")
+    if footfall_scale_scope not in VALID_FOOTFALL_SCALE_SCOPES:
+        raise ValueError(
+            f"Unsupported footfall_scale_scope '{footfall_scale_scope}'. "
+            f"Expected one of {sorted(VALID_FOOTFALL_SCALE_SCOPES)}."
+        )
 
     norm_weights = normalize_scoring_weights(weights)
     zone_scores_map = {
@@ -323,12 +334,42 @@ def score_candidate_sites(
     )
     enriched["zone_suitability_score"] = normalized_zone_types.map(zone_scores_map)
 
-    enriched["footfall_level_score"] = _min_max_normalize(
-        enriched["zone_observations"],
-        higher_is_better=True,
-        zero_all_score=0.0,
-        constant_nonzero_score=50.0,
-    )
+    if footfall_scale_scope == "zones" and (
+        zone_summary_df is not None
+        and not zone_summary_df.empty
+        and footfall_col in zone_summary_df.columns
+    ):
+        zone_vals = pd.to_numeric(zone_summary_df[footfall_col], errors="coerce")
+        zone_vals = zone_vals.loc[zone_vals.notna() & np.isfinite(zone_vals)]
+        if not zone_vals.empty:
+            f_min = float(zone_vals.min())
+            f_max = float(zone_vals.max())
+            obs_num = pd.to_numeric(enriched["zone_observations"], errors="coerce")
+            valid_obs = obs_num.notna() & np.isfinite(obs_num)
+            footfall_scores = pd.Series(np.nan, index=enriched.index, dtype="float64")
+            if valid_obs.any():
+                if f_max == 0.0:
+                    footfall_scores.loc[valid_obs] = 0.0
+                elif f_max == f_min:
+                    footfall_scores.loc[valid_obs] = 50.0
+                else:
+                    scaled = 100.0 * (obs_num.loc[valid_obs] - f_min) / (f_max - f_min)
+                    footfall_scores.loc[valid_obs] = scaled.clip(0.0, 100.0).round(2)
+            enriched["footfall_level_score"] = footfall_scores
+        else:
+            enriched["footfall_level_score"] = _min_max_normalize(
+                enriched["zone_observations"],
+                higher_is_better=True,
+                zero_all_score=0.0,
+                constant_nonzero_score=50.0,
+            )
+    else:
+        enriched["footfall_level_score"] = _min_max_normalize(
+            enriched["zone_observations"],
+            higher_is_better=True,
+            zero_all_score=0.0,
+            constant_nonzero_score=50.0,
+        )
 
     enriched["own_store_distance_score"] = enriched["nearest_own_store_m"].apply(
         lambda d: score_own_store_distance(

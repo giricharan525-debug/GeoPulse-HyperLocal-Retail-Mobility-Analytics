@@ -32,11 +32,10 @@ Implemented in [`src/geopulse/spatial/spatial_join.py`](../src/geopulse/spatial/
 Implemented in [`src/geopulse/analytics/footfall.py`](../src/geopulse/analytics/footfall.py) and [`src/geopulse/analytics/zone_summary.py`](../src/geopulse/analytics/zone_summary.py):
 - **Counting Unit (`observation_count`):** Count of matched GPS observation pings per `(zone_id, date, hour)`.
 - **Deduplicated Devices (`unique_device_count`):** Distinct anonymized `device_id` count per `(zone_id, date, hour)`, plus scope-wide deduplication in `compute_dashboard_kpis()`. A point inside a zone indicates presence inside the zone polygon, **not** store entry or purchase.
-- **Zero-Traffic & Flat-Hour Handling:** `summarize_zones` anchors on the full `zones` catalog so zero-traffic zones (`Z004`–`Z008` in sample data) remain visible with `0` observations/averages and `NA` peak hour. `compute_dashboard_kpis` and `compare_zones` detect exact ties, strictly flat active hours (`"Flat (tied)"`), and nearly uniform sampling (`"Nearly uniform"`).
-- **Delhi Sample Pipeline Baseline (`1,080` hourly rows):**
-  - `60,000 / 60,000` (`100.0%`) GPS points match cleanly across `Z001`, `Z002`, and `Z003`, leaving **`0` unmatched points**.
-  - `Z001`–`Z003` show uniform daily sampling (`2,000` pings/day across `30` days) and nearly uniform hourly counts (`~55` pings/hr/zone across hours `09:00–20:00`), while `Z004`–`Z008` have `0` observations.
-  - `commercial` zones represent `66.47%` (`39,880` observations) and `mixed-use` represents `33.53%` (`20,120` observations).
+- **Zero-Traffic & Flat-Hour Handling:** `summarize_zones` anchors on the full `zones` catalog so low-traffic and zero-traffic zones (`0` pings in filtered slices or sparse datasets) remain visible with accurate averages and `NA` peak hour when empty. `compute_dashboard_kpis` and `compare_zones` detect exact ties, strictly flat active hours (`"Flat (tied)"`), and nearly uniform sampling (`"Nearly uniform"`).
+- **Delhi Sample Pipeline Baseline (`59,765` simulated pings across `2,598` hourly rows):**
+  - `59,765 / 59,765` (`100.0%`) synthetic GPS points match cleanly across all `8` zones (`0` unmatched points), with `7` active zones (`Z001`–`Z007`, `3,304–15,339` pings) and `Z008` (`Naraina Industrial Area`, `167` pings) preserved as one low-traffic zone.
+  - Temporal sampling produces bimodal lunch (`12:00–13:59`, peaking at `13:00` with `8,445` pings) and evening (`17:00–19:59`, peaking at `18:00` with `8,087` pings) demand peaks alongside clear weekday–weekend differences (`~1,699` pings/weekday vs. `~2,798` pings/weekend day, with industrial `Z007` dropping sharply on weekends).
 
 ---
 

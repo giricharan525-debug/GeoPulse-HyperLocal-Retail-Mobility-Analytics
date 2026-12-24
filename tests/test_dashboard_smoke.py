@@ -134,18 +134,24 @@ def test_day17_filters_apply_to_zero_traffic_zone_types_dates_and_hours() -> Non
     assert bundle["ok"]
     assert len(bundle["available_dates"]) >= 1
 
-    # Residential zones (Z005-Z006) are zero-traffic and must stay visible cleanly
+    # Residential zones (Z005-Z006) carry neighborhood synthetic traffic
     res_filtered = apply_geopulse_filters(bundle, zone_types=["residential"])
     assert res_filtered["zone_count"] == 2
-    assert res_filtered["matched_pings"] == 0
-    assert res_filtered["peak_hour_label"] == "No traffic"
+    assert res_filtered["matched_pings"] > 0
     assert len(res_filtered["zone_map_gdf"]) == 2
-    assert (res_filtered["zone_map_gdf"]["total_observations"] == 0).all()
 
-    # Mixed-use has 1 active zone (Z003) and 1 zero-traffic zone (Z004)
+    # Industrial on weekend 2025-01-05 is a zero-traffic slice and stays preserved cleanly
+    ind_zero = apply_geopulse_filters(bundle, zone_types=["industrial"], dates=["2025-01-05"])
+    assert ind_zero["zone_count"] == 2
+    assert ind_zero["matched_pings"] == 0
+    assert ind_zero["peak_hour_label"] == "No traffic"
+    assert set(ind_zero["zone_map_gdf"]["zone_id"]) == {"Z007", "Z008"}
+    assert (ind_zero["zone_map_gdf"]["total_observations"] == 0).all()
+
+    # Mixed-use has both Z003 and Z004 active
     mixed_filtered = apply_geopulse_filters(bundle, zone_types=["mixed-use"])
     assert mixed_filtered["zone_count"] == 2
-    assert mixed_filtered["active_zone_count"] == 1
+    assert mixed_filtered["active_zone_count"] == 2
     assert set(mixed_filtered["zone_map_gdf"]["zone_id"]) == {"Z003", "Z004"}
 
     # Empty zone type selection returns empty geometry cleanly without crashing
@@ -173,14 +179,21 @@ def test_zone_map_sidebar_filters_update_table_and_handle_zero_traffic() -> None
     assert not at.exception
     assert len(at.dataframe[0].value) == 8
 
-    # Filter to residential only (zero-traffic zones Z005-Z006 preserved cleanly)
+    # Filter to residential only (Z005-Z006 active)
     at.sidebar.multiselect[0].set_value(["residential"]).run()
     assert not at.exception
     assert len(at.dataframe) == 1
     df_res = at.dataframe[0].value
     assert len(df_res) == 2
     assert set(df_res["Zone ID"]) == {"Z005", "Z006"}
-    assert int(df_res["Total Observations"].sum()) == 0
+    assert int(df_res["Total Observations"].sum()) > 0
+
+    # Switch to an off-hours slice (03:00) -> zero traffic preserved across selected zones
+    at.sidebar.selectbox[2].set_value("Single Hour").run()
+    at.sidebar.selectbox[3].set_value(3).run()
+    assert not at.exception
+    assert len(at.dataframe) == 1
+    assert int(at.dataframe[0].value["Total Observations"].sum()) == 0
 
     # Clear all zone types -> graceful info state, no exception, no details table crash
     at.sidebar.multiselect[0].set_value([]).run()
@@ -209,18 +222,21 @@ def test_day18_overview_kpis_distinguish_pings_and_devices_and_uniform_hours() -
     filtered = apply_geopulse_filters(bundle)
     kpis = filtered["kpis"]
 
-    assert kpis["total_observations"] == 60_000
+    assert kpis["total_observations"] == 59_765
     assert kpis["unique_devices"] == 100
-    assert kpis["zones_with_traffic"] == 3
+    assert kpis["zones_with_traffic"] == 8
     assert kpis["zones_in_scope"] == 8
-    assert kpis["hourly_is_near_uniform"] is True
+    assert kpis["hourly_is_near_uniform"] is False
+    assert kpis["hourly_is_flat"] is False
+    assert kpis["peak_hour"] == 13
     assert len(filtered["hourly_series_df"]) == 24
 
-    # Overview handles zero-traffic residential filter without crashing
+    # Overview handles empty off-hours filter (03:00) cleanly without crashing
     at = AppTest.from_file(str(APP_DIR / "streamlit_app.py"), default_timeout=20)
     at.run()
     assert not at.exception
-    at.sidebar.multiselect[0].set_value(["residential"]).run()
+    at.sidebar.selectbox[2].set_value("Single Hour").run()
+    at.sidebar.selectbox[3].set_value(3).run()
     assert not at.exception
     assert len(at.info) >= 1
 
@@ -232,14 +248,13 @@ def test_day19_zone_comparison_renders_and_handles_edge_cases() -> None:
     assert len(at.dataframe) == 1
     assert len(at.dataframe[0].value) == 3  # Z001, Z002, Z003 default active comparison
 
-    # Compare an active zone (Z001) with a zero-traffic zone (Z005)
-    at.multiselect[0].set_value(["Z001", "Z005"]).run()
+    # Compare an active hub (Z001) with the low-traffic industrial zone (Z008)
+    at.multiselect[0].set_value(["Z001", "Z008"]).run()
     assert not at.exception
     assert len(at.dataframe) == 1
     comp_df = at.dataframe[0].value.set_index("Zone ID")
-    assert list(comp_df.index) == ["Z001", "Z005"]
-    assert comp_df.loc["Z005", "Total Observations"] == 0
-    assert comp_df.loc["Z005", "Peak Time"] == "No traffic"
+    assert list(comp_df.index) == ["Z001", "Z008"]
+    assert 0 < int(comp_df.loc["Z008", "Total Observations"]) < 500
 
     # Selecting fewer than 2 zones shows guidance prompt cleanly without crashing
     at.multiselect[0].set_value(["Z001"]).run()

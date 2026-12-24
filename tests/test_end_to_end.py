@@ -23,12 +23,12 @@ def test_end_to_end_geopulse_pipeline_and_exports(tmp_path: Path) -> None:
     assert res["notes"] == []
 
     # 2. Spatial join & footfall aggregation intact
-    assert res["join_summary"]["total_points"] == 60_000
-    assert res["join_summary"]["matched_points"] == 60_000
-    assert res["kpis"]["total_observations"] == 60_000
+    assert res["join_summary"]["total_points"] == 59_765
+    assert res["join_summary"]["matched_points"] == 59_765
+    assert res["kpis"]["total_observations"] == 59_765
     assert res["kpis"]["unique_devices"] == 100
     assert res["kpis"]["zones_in_scope"] == 8
-    assert res["kpis"]["zones_with_traffic"] == 3
+    assert res["kpis"]["zones_with_traffic"] == 8
 
     # 3. Ranked candidate recommendations connected cleanly
     recs = res["recommendations"]
@@ -37,6 +37,9 @@ def test_end_to_end_geopulse_pipeline_and_exports(tmp_path: Path) -> None:
     assert (recs["score_status"] == "Complete").all()
     assert recs.iloc[0]["candidate_id"] == "C004"
     assert recs.iloc[0]["recommendation_label"] == "Review with Overlap Caution"
+    c007_row = recs.loc[recs["candidate_id"] == "C007"].iloc[0]
+    assert c007_row["overlap_risk_proxy"] == "Low"
+    assert int(c007_row["rank"]) <= 3
 
     # 4. CSV exports saved cleanly to tmp_path
     expected_files = (

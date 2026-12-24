@@ -83,14 +83,14 @@ def test_zone_and_zone_type_summaries_and_empty_states() -> None:
 
 def test_delhi_week2_pipeline_end_to_end() -> None:
     res = run_spatial_footfall_pipeline(save_outputs=False)
-    assert res["join_summary"]["total_points"] == 60_000
-    assert res["join_summary"]["matched_points"] == 60_000
+    assert res["join_summary"]["total_points"] == 59_765
+    assert res["join_summary"]["matched_points"] == 59_765
     assert res["join_summary"]["unmatched_points"] == 0
-    assert int(res["hourly"]["observation_count"].sum()) == 60_000
-    assert len(res["zone_summary"]) == 8  # all 8 zones anchored, including 5 zero-traffic zones
-    zero_zones = res["zone_summary"].loc[res["zone_summary"]["total_observations"] == 0]
-    assert len(zero_zones) == 5
-    assert zero_zones["peak_hour"].isna().all()
+    assert int(res["hourly"]["observation_count"].sum()) == 59_765
+    assert len(res["zone_summary"]) == 8  # all 8 zones anchored
+    by_id = res["zone_summary"].set_index("zone_id")
+    assert (by_id.loc[[f"Z00{i}" for i in range(1, 8)], "total_observations"] > 1_000).all()
+    assert 0 < int(by_id.loc["Z008", "total_observations"]) < 500
     assert len(res["zone_type_summary"]) == 4  # all 4 zone types from catalog represented
 
 

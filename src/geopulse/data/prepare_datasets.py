@@ -33,6 +33,82 @@ RECORDS_PER_DEVICE_PER_DAY = 20
 STORES_PER_AREA = 50
 
 
+_ZONE_SPECS: list[dict[str, object]] = [
+    {
+        "zone_id": "Z001",
+        "zone_name": "Connaught Place Commercial Core",
+        "zone_type": "commercial",
+        "area_name": "Connaught Place",
+        "center": STUDY_AREAS["Connaught Place"],
+        "d_lat": 0.0035,
+        "d_lon": 0.0035,
+    },
+    {
+        "zone_id": "Z002",
+        "zone_name": "Karol Bagh Retail Market",
+        "zone_type": "commercial",
+        "area_name": "Karol Bagh",
+        "center": STUDY_AREAS["Karol Bagh"],
+        "d_lat": 0.0035,
+        "d_lon": 0.0035,
+    },
+    {
+        "zone_id": "Z003",
+        "zone_name": "Lajpat Nagar Central Market",
+        "zone_type": "mixed-use",
+        "area_name": "Lajpat Nagar",
+        "center": STUDY_AREAS["Lajpat Nagar"],
+        "d_lat": 0.0035,
+        "d_lon": 0.0035,
+    },
+    {
+        "zone_id": "Z004",
+        "zone_name": "Janpath Mixed Corridor",
+        "zone_type": "mixed-use",
+        "area_name": "Janpath",
+        "center": (28.6245, 77.2190),
+        "d_lat": 0.0025,
+        "d_lon": 0.0040,
+    },
+    {
+        "zone_id": "Z005",
+        "zone_name": "Rajendra Nagar Residential",
+        "zone_type": "residential",
+        "area_name": "Rajendra Nagar",
+        "center": (28.6435, 77.1845),
+        "d_lat": 0.0030,
+        "d_lon": 0.0035,
+    },
+    {
+        "zone_id": "Z006",
+        "zone_name": "Defence Colony Residential",
+        "zone_type": "residential",
+        "area_name": "Defence Colony",
+        "center": (28.5735, 77.2335),
+        "d_lat": 0.0030,
+        "d_lon": 0.0035,
+    },
+    {
+        "zone_id": "Z007",
+        "zone_name": "Okhla Industrial Phase I",
+        "zone_type": "industrial",
+        "area_name": "Okhla",
+        "center": (28.5275, 77.2775),
+        "d_lat": 0.0040,
+        "d_lon": 0.0045,
+    },
+    {
+        "zone_id": "Z008",
+        "zone_name": "Naraina Industrial Area",
+        "zone_type": "industrial",
+        "area_name": "Naraina",
+        "center": (28.6280, 77.1410),
+        "d_lat": 0.0035,
+        "d_lon": 0.0040,
+    },
+]
+
+
 def _rect_polygon(center_lat: float, center_lon: float, d_lat: float, d_lon: float) -> Polygon:
     """Create a closed WGS84 polygon (lon, lat order) around a center point."""
     min_lon, max_lon = round(center_lon - d_lon, 6), round(center_lon + d_lon, 6)
@@ -50,72 +126,15 @@ def _rect_polygon(center_lat: float, center_lon: float, d_lat: float, d_lon: flo
 
 def build_zones_geojson(output_path: Path) -> list[dict]:
     """Create Day 4 Delhi zoning polygons covering 4 zone types."""
-    cp_lat, cp_lon = STUDY_AREAS["Connaught Place"]
-    kb_lat, kb_lon = STUDY_AREAS["Karol Bagh"]
-    ln_lat, ln_lon = STUDY_AREAS["Lajpat Nagar"]
-
-    zone_specs = [
-        {
-            "zone_id": "Z001",
-            "zone_name": "Connaught Place Commercial Core",
-            "zone_type": "commercial",
-            "area_name": "Connaught Place",
-            "geometry": _rect_polygon(cp_lat, cp_lon, 0.0035, 0.0035),
-        },
-        {
-            "zone_id": "Z002",
-            "zone_name": "Karol Bagh Retail Market",
-            "zone_type": "commercial",
-            "area_name": "Karol Bagh",
-            "geometry": _rect_polygon(kb_lat, kb_lon, 0.0035, 0.0035),
-        },
-        {
-            "zone_id": "Z003",
-            "zone_name": "Lajpat Nagar Central Market",
-            "zone_type": "mixed-use",
-            "area_name": "Lajpat Nagar",
-            "geometry": _rect_polygon(ln_lat, ln_lon, 0.0035, 0.0035),
-        },
-        {
-            "zone_id": "Z004",
-            "zone_name": "Janpath Mixed Corridor",
-            "zone_type": "mixed-use",
-            "area_name": "Janpath",
-            "geometry": _rect_polygon(28.6245, 77.2190, 0.0025, 0.0040),
-        },
-        {
-            "zone_id": "Z005",
-            "zone_name": "Rajendra Nagar Residential",
-            "zone_type": "residential",
-            "area_name": "Rajendra Nagar",
-            "geometry": _rect_polygon(28.6435, 77.1845, 0.0030, 0.0035),
-        },
-        {
-            "zone_id": "Z006",
-            "zone_name": "Defence Colony Residential",
-            "zone_type": "residential",
-            "area_name": "Defence Colony",
-            "geometry": _rect_polygon(28.5735, 77.2335, 0.0030, 0.0035),
-        },
-        {
-            "zone_id": "Z007",
-            "zone_name": "Okhla Industrial Phase I",
-            "zone_type": "industrial",
-            "area_name": "Okhla",
-            "geometry": _rect_polygon(28.5275, 77.2775, 0.0040, 0.0045),
-        },
-        {
-            "zone_id": "Z008",
-            "zone_name": "Naraina Industrial Area",
-            "zone_type": "industrial",
-            "area_name": "Naraina",
-            "geometry": _rect_polygon(28.6280, 77.1410, 0.0035, 0.0040),
-        },
-    ]
-
     features = []
-    for spec in zone_specs:
-        geom = spec["geometry"]
+    for spec in _ZONE_SPECS:
+        center_lat, center_lon = spec["center"]  # type: ignore[misc]
+        geom = _rect_polygon(
+            float(center_lat),
+            float(center_lon),
+            float(spec["d_lat"]),  # type: ignore[arg-type]
+            float(spec["d_lon"]),  # type: ignore[arg-type]
+        )
         if not geom.is_valid:
             raise ValueError(f"Invalid polygon geometry for {spec['zone_id']}")
         features.append(
@@ -192,33 +211,78 @@ def build_stores_datasets(raw_path: Path, sample_path: Path) -> tuple[pd.DataFra
 
 
 def build_mobility_datasets(raw_path: Path, sample_path: Path) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Create Day 5 synthetic GPS mobility datasets matching the notebook logic."""
-    np.random.seed(RANDOM_SEED)
-    start_date = datetime.strptime(START_DATE, "%Y-%m-%d")
-    area_names = list(STUDY_AREAS.keys())
-    gps_records = []
+    """Create deterministic synthetic GPS mobility datasets with realistic temporal/spatial patterns.
 
+    Uses a fixed seed (`RANDOM_SEED = 42`) to simulate:
+    - Bimodal lunch (12:00-13:59) and evening (17:00-19:59) footfall peaks.
+    - Weekday vs. weekend differences in both overall volume and zone shares.
+    - Active traffic across 7 Delhi zones (Z001-Z007) while keeping Z008 as one low-traffic zone.
+    """
+    rng = np.random.default_rng(RANDOM_SEED)
+    start_date = datetime.strptime(START_DATE, "%Y-%m-%d")
+
+    hours_axis = np.arange(9, 21)
+    weekday_hour_weights = np.array(
+        [0.04, 0.05, 0.07, 0.13, 0.15, 0.08, 0.05, 0.05, 0.10, 0.13, 0.10, 0.05],
+        dtype=float,
+    )
+    weekend_hour_weights = np.array(
+        [0.02, 0.04, 0.07, 0.10, 0.13, 0.10, 0.07, 0.08, 0.11, 0.14, 0.10, 0.04],
+        dtype=float,
+    )
+
+    zone_indices = np.arange(len(_ZONE_SPECS))
+    # Z001..Z007 carry regular simulated activity; Z008 stays one low-traffic industrial zone.
+    weekday_zone_weights = np.array(
+        [0.24, 0.22, 0.20, 0.12, 0.07, 0.07, 0.075, 0.005],
+        dtype=float,
+    )
+    weekend_zone_weights = np.array(
+        [0.28, 0.26, 0.24, 0.11, 0.05, 0.05, 0.008, 0.002],
+        dtype=float,
+    )
+
+    gps_records = []
     for device in range(1, TOTAL_DEVICES + 1):
         for day in range(DAYS):
-            area = np.random.choice(area_names)
-            center_lat, center_lon = STUDY_AREAS[area]
-            hours = np.sort(np.random.randint(9, 21, RECORDS_PER_DEVICE_PER_DAY))
-            current_lat = center_lat + np.random.uniform(-0.001, 0.001)
-            current_lon = center_lon + np.random.uniform(-0.001, 0.001)
+            day_dt = start_date + timedelta(days=day)
+            is_weekend = day_dt.weekday() >= 5
+            if is_weekend:
+                n_records = int(rng.integers(25, 32))  # ~28 pings/device on weekends
+                zone_probs = weekend_zone_weights
+                hour_probs = weekend_hour_weights
+            else:
+                n_records = int(rng.integers(15, 20))  # ~17 pings/device on weekdays
+                zone_probs = weekday_zone_weights
+                hour_probs = weekday_hour_weights
+
+            spec = _ZONE_SPECS[int(rng.choice(zone_indices, p=zone_probs))]
+            center_lat, center_lon = spec["center"]  # type: ignore[misc]
+            d_lat = float(spec["d_lat"])  # type: ignore[arg-type]
+            d_lon = float(spec["d_lon"])  # type: ignore[arg-type]
+
+            hours = np.sort(rng.choice(hours_axis, size=n_records, p=hour_probs))
+            current_lat = float(center_lat) + float(rng.uniform(-0.55 * d_lat, 0.55 * d_lat))
+            current_lon = float(center_lon) + float(rng.uniform(-0.55 * d_lon, 0.55 * d_lon))
+
+            min_lat = float(center_lat) - 0.90 * d_lat
+            max_lat = float(center_lat) + 0.90 * d_lat
+            min_lon = float(center_lon) - 0.90 * d_lon
+            max_lon = float(center_lon) + 0.90 * d_lon
 
             for hour in hours:
-                current_lat += np.random.normal(0, 0.00008)
-                current_lon += np.random.normal(0, 0.00008)
-                timestamp = start_date + timedelta(
-                    days=day,
+                current_lat = float(np.clip(current_lat + rng.normal(0.0, 0.00008), min_lat, max_lat))
+                current_lon = float(np.clip(current_lon + rng.normal(0.0, 0.00008), min_lon, max_lon))
+                timestamp = day_dt + timedelta(
                     hours=int(hour),
-                    minutes=int(np.random.randint(0, 60)),
+                    minutes=int(rng.integers(0, 60)),
+                    seconds=int(rng.integers(0, 60)),
                 )
                 gps_records.append(
                     {
                         "DeviceID": f"D{device:03d}",
-                        "Latitude": round(float(current_lat), 6),
-                        "Longitude": round(float(current_lon), 6),
+                        "Latitude": round(current_lat, 6),
+                        "Longitude": round(current_lon, 6),
                         "Timestamp": timestamp,
                         "Date": timestamp.strftime("%Y-%m-%d"),
                         "Hour": int(timestamp.hour),

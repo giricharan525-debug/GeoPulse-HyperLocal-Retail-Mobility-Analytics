@@ -8,16 +8,16 @@
 
 All files currently in `data/sample/` (`zones.geojson`, `mobility_points.csv`, `stores.csv`, `candidate_sites.csv`) are **simulated**, not empirical measurements:
 
-- **Uniform Temporal Sampling:** Synthetic GPS observations (`60,000` pings from `100` anonymized devices over `2025-01-01` to `2025-01-30`) are sampled uniformly across hours `09:00–20:00` (`~2,000` pings/day, `~55` pings/hour/active zone). Because real urban footfall exhibits sharp morning/lunch/evening peaks and weekday–weekend differences, KPIs highlight when active hours are `"Nearly uniform"` (`+2.8%` peak lift in sample data) rather than claiming real rush-hour spikes.
-- **Zero-Traffic Polygons Preserved Intentionally:** Only `Z001` (`Connaught Place Commercial Core`), `Z002` (`Karol Bagh Retail Market`), and `Z003` (`Lajpat Nagar Central Market`) receive synthetic GPS pings. Zones `Z004`–`Z008` (`Janpath Mixed Corridor`, `Rajendra Nagar Residential`, `Defence Colony Residential`, `Okhla Industrial Phase I`, `Naraina Industrial Area`) contain `0` pings and remain anchored across maps, tables, comparisons, and scoring (`footfall_level_score = 0.0`).
-- **Zero Unmatched Points in Sample Baseline:** Every point in the synthetic baseline falls inside `Z001`–`Z003` (`0` unmatched points). When real messy GPS feeds are supplied, out-of-polygon pings are explicitly isolated in `unmatched_points.csv` rather than silently dropped.
+- **Simulated Temporal & Spatial Patterning:** Synthetic GPS observations (`59,765` pings from `100` anonymized devices over `2025-01-01` to `2025-01-30`, fixed `RANDOM_SEED = 42`) model lunch (`12:00–13:59`) and evening (`17:00–19:59`) demand peaks plus weekday–weekend differences (`15–19` pings/device on weekdays vs. `25–31` on weekends). Although realistic in shape, all distributions remain synthetic prototypes—and KPIs still automatically flag `"Flat (tied)"` or `"Nearly uniform"` when narrow user filters create flat slices.
+- **One Low-Traffic Zone Preserved (`Z008`):** Traffic is distributed across `Z001`–`Z007` (`commercial`, `mixed-use`, `residential`, and weekday `industrial`) while `Z008` (`Naraina Industrial Area`) intentionally remains a low-traffic zone (`167` pings across `7` active days). Zero-traffic handling remains active across filtered slices (for example, `industrial` on weekend dates or off-peak hours).
+- **Zero Unmatched Points in Sample Baseline:** Every point in the synthetic baseline falls inside `Z001`–`Z008` (`0` unmatched points). When real messy GPS feeds are supplied, out-of-polygon pings are explicitly isolated in `unmatched_points.csv` rather than silently dropped.
 
 ---
 
 ## 2. Mobility Metric Interpretation Limits
 
 - **GPS Observation != Verified Store Visit or Sale:** Point-in-polygon assignment (`assign_points_to_zones`) confirms only that a coordinate fell inside a zone boundary at a timestamp. It does **not** verify indoor dwell time, store entry, conversion, or revenue.
-- **Raw Pings != Unique Visitors:** Observation counts (`60,000`) scale with sampling frequency (`20` pings/device/day). GeoPulse explicitly separates raw ping counts from deduplicated `unique_device_count` / `unique_devices` (`100` in sample data), and device IDs themselves are synthetic device tokens rather than confirmed individual shoppers.
+- **Raw Pings != Unique Visitors:** Observation counts (`59,765`) scale with synthetic per-device ping rates (`15–19` weekdays / `25–31` weekends). GeoPulse explicitly separates raw ping counts from deduplicated `unique_device_count` / `unique_devices` (`100` in sample data), and device IDs themselves are synthetic device tokens rather than confirmed individual shoppers.
 
 ---
 

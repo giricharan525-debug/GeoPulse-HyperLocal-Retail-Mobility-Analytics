@@ -239,10 +239,78 @@ def test_delhi_sample_candidates_score_end_to_end() -> None:
     assert (scored["score_status"] == "Complete").all()
     assert (scored["available_weight_pct"] == 100.0).all()
     assert ((scored["total_score"] >= 0.0) & (scored["total_score"] <= 100.0)).all()
-    assert scored.loc["C007", "footfall_level_score"] == 0.0
-    assert scored.loc["C008", "footfall_level_score"] == 0.0
-    assert scored.loc["C001", "footfall_level_score"] > 90.0
+    # Zone-catalog footfall scaling: Z001 is busiest (100.0), Z004 & Z006 scale relative to Z008 min
+    assert scored.loc["C001", "footfall_level_score"] == 100.0
+    assert scored.loc["C002", "footfall_level_score"] == 100.0
+    assert 0.0 < float(scored.loc["C008", "footfall_level_score"]) < float(scored.loc["C007", "footfall_level_score"])
+    assert scored.loc["C001", "competitor_context_score"] == 0.0  # 40 >= 20 hard saturation cap
+    assert scored.loc["C007", "competitor_context_score"] == 100.0  # 0 competitors
     assert (scored["nearest_own_store_m"] > 0).all()
+
+
+def test_footfall_scale_scope_zones_vs_candidates_and_competitor_cap() -> None:
+    zones_gdf = gpd.GeoDataFrame(
+        {
+            "zone_id": ["Z_HI", "Z_MID", "Z_LO"],
+            "zone_name": ["High", "Mid", "Low"],
+            "zone_type": ["commercial", "mixed-use", "industrial"],
+        },
+        geometry=[
+            Polygon([(77.20, 28.60), (77.21, 28.60), (77.21, 28.61), (77.20, 28.61), (77.20, 28.60)]),
+            Polygon([(77.22, 28.60), (77.23, 28.60), (77.23, 28.61), (77.22, 28.61), (77.22, 28.60)]),
+            Polygon([(77.24, 28.60), (77.25, 28.60), (77.25, 28.61), (77.24, 28.61), (77.24, 28.60)]),
+        ],
+        crs=CRS_GEOGRAPHIC,
+    )
+    zone_summary_df = pd.DataFrame(
+        {"zone_id": ["Z_HI", "Z_MID", "Z_LO"], "total_observations": [10_000, 6_000, 0]}
+    )
+    # Candidates sit only in Z_HI and Z_MID (none in Z_LO)
+    cands = gpd.GeoDataFrame(
+        {
+            "candidate_id": ["C_HI", "C_MID"],
+            "candidate_name": ["High Site", "Mid Site"],
+            "estimated_monthly_rent_inr": [200_000, 200_000],
+        },
+        geometry=[Point(77.205, 28.605), Point(77.225, 28.605)],
+        crs=CRS_GEOGRAPHIC,
+    )
+
+    zones_scope = score_candidate_sites(
+        cands,
+        zones_gdf=zones_gdf,
+        zone_summary_df=zone_summary_df,
+        footfall_scale_scope="zones",
+    ).set_index("candidate_id")
+    assert zones_scope.loc["C_HI", "footfall_level_score"] == 100.0
+    assert zones_scope.loc["C_MID", "footfall_level_score"] == 60.0
+
+    cand_scope = score_candidate_sites(
+        cands,
+        zones_gdf=zones_gdf,
+        zone_summary_df=zone_summary_df,
+        footfall_scale_scope="candidates",
+    ).set_index("candidate_id")
+    assert cand_scope.loc["C_HI", "footfall_level_score"] == 100.0
+    assert cand_scope.loc["C_MID", "footfall_level_score"] == 0.0
+
+    # Hard competitor saturation cap of 20 clamps counts >= 20 identically to 0.0
+    many_comps = gpd.GeoDataFrame(
+        {"store_id": [f"SC{i}" for i in range(30)], "store_type": ["competitor"] * 30},
+        geometry=[Point(77.205 + i * 1e-5, 28.605) for i in range(30)],
+        crs=CRS_GEOGRAPHIC,
+    )
+    capped = score_candidate_sites(
+        cands.iloc[[0]],
+        zones_gdf=zones_gdf,
+        zone_summary_df=zone_summary_df,
+        stores_gdf=many_comps,
+    )
+    assert int(capped.loc[0, "competitors_within_500m"]) == 30
+    assert capped.loc[0, "competitor_context_score"] == 0.0
+
+    with pytest.raises(ValueError, match="footfall_scale_scope"):
+        score_candidate_sites(cands, footfall_scale_scope="country")
 
 
 def test_classify_recommendation_label_and_rank_explain_candidates() -> None:
@@ -269,8 +337,9 @@ def test_classify_recommendation_label_and_rank_explain_candidates() -> None:
 
     assert list(ranked["rank"]) == list(range(1, 9))
     assert ranked.loc["C004", "recommendation_label"] == "Review with Overlap Caution"
+    assert ranked.loc["C007", "overlap_risk_proxy"] == "Low"
     assert ranked.loc["C008", "recommendation_label"] == "Watchlist / Secondary Option"
-    assert "zero-traffic zone Z006" in ranked.loc["C008", "recommendation_rationale"]
+    assert "Footfall Level" in ranked.loc["C008", "recommendation_rationale"]
     assert all("not proven sales cannibalization" in r.lower() for r in ranked["recommendation_rationale"])
 
     empty_ranked = rank_and_explain_candidates(datasets["candidate_sites"].iloc[0:0].copy())

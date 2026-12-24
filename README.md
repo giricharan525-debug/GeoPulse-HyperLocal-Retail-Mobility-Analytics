@@ -15,8 +15,8 @@ Retail expansion teams often rely on static census or neighborhood aggregates th
 
 GeoPulse solves this with a transparent end-to-end geospatial workflow:
 1. **Zone Mapping (`EPSG:4326`) & Area Calculation (`EPSG:32643`):** Validates `commercial`, `mixed-use`, `residential`, and `industrial` polygons, repairs invalid geometries, and computes accurate metric areas (`km²`).
-2. **Point-in-Polygon Spatial Join:** Assigns `60,000` mobility GPS pings to zones 1-to-1 without boundary double-counting while retaining any unmatched observations for QA.
-3. **Footfall Analytics & Multi-Zone Comparison:** Aggregates hourly/daily observation density and deduplicated device counts, preserves zero-traffic zones (`Z004`–`Z008`), detects flat/uniform hourly sampling, and compares 2+ zones side by side.
+2. **Point-in-Polygon Spatial Join:** Assigns `59,765` synthetic mobility GPS pings to zones 1-to-1 without boundary double-counting while retaining any unmatched observations for QA.
+3. **Footfall Analytics & Multi-Zone Comparison:** Aggregates hourly/daily observation density and deduplicated device counts across bimodal lunch (`12:00–13:59`) and evening (`17:00–19:59`) peaks and weekday/weekend shifts, anchors all `8` zones (including low-traffic `Z008`), detects flat/uniform hourly slices, and compares 2+ zones side by side.
 4. **Interactive Zone & Site Overlays:** Renders zone polygons alongside distinct layers for `150` existing stores (`30` own, `120` competitor) and `8` candidate sites (`C001`–`C008`), synchronized with Zone Type, Date, and Hour filters.
 5. **Explainable Suitability Scoring & Overlap Proxies:** Scores candidate sites (`0–100`) across 5 configurable factors (`zone_suitability`, `footfall_level`, `own_store_distance`, `competitor_context`, `rent_cost`), tracks missing factors explicitly, calculates `EPSG:32643` brand overlap risk proxies, and ranks sites with plain-English rationales.
 

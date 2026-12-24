@@ -28,13 +28,50 @@ def test_all_sample_datasets_pass_validation() -> None:
 def test_load_all_geospatial_data_returns_expected_geodataframes() -> None:
     datasets = load_all_geospatial_data()
     assert len(datasets["zones"]) == 8
-    assert len(datasets["mobility_points"]) == 60_000
+    assert len(datasets["mobility_points"]) == 59_765
     assert len(datasets["stores"]) == 150
     assert len(datasets["candidate_sites"]) == 8
 
     for name, gdf in datasets.items():
         assert isinstance(gdf, gpd.GeoDataFrame), f"{name} should be a GeoDataFrame"
         assert gdf.crs.to_string() == CRS_GEOGRAPHIC
+
+
+def test_synthetic_mobility_generator_peaks_weekday_weekend_and_low_traffic_zone() -> None:
+    from geopulse.analytics.footfall import aggregate_hourly_footfall
+    from geopulse.analytics.zone_summary import summarize_zones
+    from geopulse.spatial.spatial_join import assign_points_to_zones
+
+    datasets = load_all_geospatial_data()
+    zones = datasets["zones"]
+    mobility = datasets["mobility_points"]
+
+    assert (zones["source_type"] == "synthetic").all()
+    assert (mobility["source_type"] == "synthetic").all()
+
+    join_res = assign_points_to_zones(mobility, zones, predicate="intersects")
+    hourly = aggregate_hourly_footfall(join_res.matched_points)
+    zone_summary = summarize_zones(hourly, zones_gdf=zones).set_index("zone_id")
+
+    # Bimodal lunch (12-13) and evening (17-19) peaks exceed off-peak hours (9-10, 15-16)
+    by_hour = hourly.groupby("hour")["observation_count"].sum()
+    lunch_mean = float(by_hour.loc[[12, 13]].mean())
+    evening_mean = float(by_hour.loc[[17, 18, 19]].mean())
+    offpeak_mean = float(by_hour.loc[[9, 10, 15, 16]].mean())
+    assert lunch_mean > offpeak_mean * 1.8
+    assert evening_mean > offpeak_mean * 1.8
+
+    # Weekend daily average clearly exceeds weekday daily average
+    daily = hourly.groupby("date", as_index=False)["observation_count"].sum()
+    daily["is_weekend"] = pd.to_datetime(daily["date"]).dt.day_of_week >= 5
+    weekday_mean = float(daily.loc[~daily["is_weekend"], "observation_count"].mean())
+    weekend_mean = float(daily.loc[daily["is_weekend"], "observation_count"].mean())
+    assert weekend_mean > weekday_mean * 1.4
+
+    # 7 zones carry substantial traffic while Z008 stays as one low-traffic zone
+    active_major = [f"Z00{i}" for i in range(1, 8)]
+    assert (zone_summary.loc[active_major, "total_observations"] > 1_000).all()
+    assert 0 < int(zone_summary.loc["Z008", "total_observations"]) < 500
 
 
 def test_points_from_dataframe_drops_invalid_coordinates_and_checks_columns() -> None:
