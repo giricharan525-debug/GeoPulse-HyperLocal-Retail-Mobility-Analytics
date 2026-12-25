@@ -1071,7 +1071,7 @@ def render_sidebar_filters(bundle: dict[str, Any], page_key: str) -> dict[str, A
 
     with st.sidebar:
         st.markdown(
-            '<div class="gp-sb-box"><div class="gp-sb-label">Day 17 · Filters</div>'
+            '<div class="gp-sb-box"><div class="gp-sb-label">Filters</div>'
             "Filter zone polygons, daily trends, and hourly demand charts below.</div>",
             unsafe_allow_html=True,
         )

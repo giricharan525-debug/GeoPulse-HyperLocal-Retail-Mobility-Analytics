@@ -22,7 +22,7 @@ data/sample/ (zones.geojson, mobility_points.csv, stores.csv, candidate_sites.cs
 [3. Temporal & Zone Analytics]  ── src/geopulse/analytics/{footfall.py, zone_summary.py}
    │  • Aggregates matched pings by `(zone_id, date, hour)` + unique anonymized `device_id`
    │  • Anchors summaries on full `zones.geojson` catalog so zero-traffic zones remain at 0
-   │  • Computes Day 18 KPIs (raw pings vs. unique devices, flat/near-uniform hour detection)
+   │  • Computes overview KPIs (raw pings vs. unique devices, flat/near-uniform hour detection)
    │  • Runs side-by-side multi-zone hourly/daily/peak comparisons (`compare_zones()`)
    ▼
 [4. Recommendation Engine]       ── src/geopulse/recommendation/{scoring.py, overlap.py, ranking.py}
@@ -58,7 +58,7 @@ Every spatial module follows a strict two-CRS discipline:
 | **Analytics Layer** | `src/geopulse/analytics/` | Hourly aggregation (`footfall.py`), filtering (`filter_hourly_footfall`), KPIs, summaries, and multi-zone comparison (`zone_summary.py`) |
 | **Recommendation Layer** | `src/geopulse/recommendation/` | `0–100` scoring (`scoring.py`), store overlap proxy (`overlap.py`), threshold ranking & rationales (`ranking.py`) |
 | **Dashboard UI Layer** | `app/` | Shared CSS design system & `@st.cache_data` bundle (`ui_shared.py`), **Overview** (`streamlit_app.py`), **Zone Map** (`1_Zone_Map.py`), **Footfall Analytics** (`2_Footfall_Analytics.py`), **Site Recommendations** (`3_Site_Recommendations.py`) |
-| **Automated Tests** | `tests/` | Unit, integration, edge-case, and `AppTest` dashboard smoke tests across 7 test modules |
+| **Automated Tests** | `tests/` | Unit, integration, edge-case, and `AppTest` dashboard smoke tests across 8 test modules |
 
 ---
 

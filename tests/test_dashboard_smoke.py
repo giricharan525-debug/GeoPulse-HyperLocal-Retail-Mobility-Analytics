@@ -189,8 +189,8 @@ def test_zone_map_sidebar_filters_update_table_and_handle_zero_traffic() -> None
     assert int(df_res["Total Observations"].sum()) > 0
 
     # Switch to an off-hours slice (03:00) -> zero traffic preserved across selected zones
-    at.sidebar.selectbox[2].set_value("Single Hour").run()
-    at.sidebar.selectbox[3].set_value(3).run()
+    at.sidebar.selectbox[1].set_value("Single Hour").run()
+    at.sidebar.selectbox[2].set_value(3).run()
     assert not at.exception
     assert len(at.dataframe) == 1
     assert int(at.dataframe[0].value["Total Observations"].sum()) == 0
@@ -235,8 +235,8 @@ def test_day18_overview_kpis_distinguish_pings_and_devices_and_uniform_hours() -
     at = AppTest.from_file(str(APP_DIR / "streamlit_app.py"), default_timeout=20)
     at.run()
     assert not at.exception
-    at.sidebar.selectbox[2].set_value("Single Hour").run()
-    at.sidebar.selectbox[3].set_value(3).run()
+    at.sidebar.selectbox[1].set_value("Single Hour").run()
+    at.sidebar.selectbox[2].set_value(3).run()
     assert not at.exception
     assert len(at.info) >= 1
 

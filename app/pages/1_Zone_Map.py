@@ -40,7 +40,7 @@ configure_page("Zone Map", page_icon="🗺️")
 render_page_header(
     "Interactive Zone Map & Site Overlays",
     "Explore Delhi zone polygons in EPSG:4326 alongside distinct layers for existing stores (own vs. competitor) and proposed candidate locations.",
-    badge_text="Day 20 · Site Overlays",
+    badge_text="Delhi Pilot · Site Overlays",
 )
 render_synthetic_banner()
 
@@ -109,9 +109,9 @@ render_kpi_cards(
         {
             "label": "Candidate Sites",
             "value": f"{total_candidates_count:,}",
-            "pill_text": "Day 20 Layer" if total_candidates_count else "Unavailable",
+            "pill_text": "Overlay Layer" if total_candidates_count else "Unavailable",
             "pill_tone": "amber" if total_candidates_count > 0 else "gray",
-            "caption": "scoring in Week 4",
+            "caption": "scored in Recommendations",
             "dot_color": CANDIDATE_SITE_COLOR,
         },
         {
@@ -545,7 +545,7 @@ else:
         render_card_header(
             "Layer Details Inspector",
             "Switch between validated zone polygons, proposed candidate sites, and existing stores",
-            pill_text="Day 20",
+            pill_text="Inspector",
             pill_tone="gray",
         )
         table_view = st.radio(

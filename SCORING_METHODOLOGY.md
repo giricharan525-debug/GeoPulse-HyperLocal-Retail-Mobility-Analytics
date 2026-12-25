@@ -1,4 +1,4 @@
-# GeoPulse — Candidate Site Suitability Scoring Methodology (Day 22)
+# GeoPulse — Candidate Site Suitability Scoring Methodology
 
 > **Guardrail Notice:** All sample datasets in `data/sample/` (Delhi: Connaught Place, Karol Bagh, Lajpat Nagar) are **synthetic/simulated** for prototyping. Suitability weights and thresholds defined here are **transparent, configurable starting points** for decision support—not scientifically validated predictors of store revenue or profit.
 
@@ -138,7 +138,7 @@ Interpreting `own_store_distance` and nearby store overlap requires domain judgm
 1. **Format Dependence:** High-frequency convenience formats (QSR, coffee kiosks, pharmacies) frequently operate profitably `300–500 m` apart in dense hubs, whereas destination retail (furniture, large-format apparel, hypermarkets) requires wider `1–3 km` spacing.
 2. **Urban Density & Physical Barriers:** Straight-line `EPSG:32643` radii ignore multi-lane highways, metro/rail corridors, ring roads, and walk-time friction across Delhi hubs (`Connaught Place`, `Karol Bagh`, `Lajpat Nagar`). Two sites `400 m` apart across a barrier may share little practical foot traffic.
 3. **Demand Overflow vs. Cannibalization:** High store proximity can coexist with unmet excess demand or multi-purpose trips. Conversely, true **sales cannibalization** measures net lost revenue/customers from an existing store after opening—which requires store-level POS transactions, customer loyalty IDs, or before/after A/B controls.
-4. **Proxy Labelling Requirement:** All distance/buffer/shared-zone overlap outputs implemented in Week 4 (Day 24–25) must remain explicitly labelled as **estimated overlap risk proxies**, not measured sales cannibalization.
+4. **Proxy Labelling Requirement:** All distance/buffer/shared-zone overlap outputs implemented in `src/geopulse/recommendation/` must remain explicitly labelled as **estimated overlap risk proxies**, not measured sales cannibalization.
 
 ---
 
@@ -161,7 +161,7 @@ Interpreting `own_store_distance` and nearby store overlap requires domain judgm
 
 ---
 
-## 7. Recommendation Label Thresholds (Day 25)
+## 7. Recommendation Label Thresholds
 
 Candidate scores (`0–100`) and proximity overlap proxy tiers (`High`, `Medium`, `Low`, `Unavailable`) map to transparent decision-support labels defined in [`src/geopulse/recommendation/ranking.py`](src/geopulse/recommendation/ranking.py):
 
@@ -176,8 +176,31 @@ Candidate scores (`0–100`) and proximity overlap proxy tiers (`High`, `Medium`
 
 ---
 
-## 8. Implementation Modules (Days 23–25)
+---
 
-- **Day 23:** [`src/geopulse/recommendation/scoring.py`](src/geopulse/recommendation/scoring.py) — `0–100` normalization, configurable weighted scoring, and missing-factor tracking.
-- **Day 24:** [`src/geopulse/recommendation/overlap.py`](src/geopulse/recommendation/overlap.py) — `EPSG:32643` store-distance and shared-zone/buffer overlap proxy calculations with explicit proxy explanations.
-- **Day 25:** [`src/geopulse/recommendation/ranking.py`](src/geopulse/recommendation/ranking.py) and [`app/pages/3_Site_Recommendations.py`](app/pages/3_Site_Recommendations.py) — Ranked candidate table, score breakdown charts, recommendation thresholds, and rationales.
+## 8. Weight Sensitivity Check (`±10` Percentage Points, Renormalized)
+
+Tested each default factor weight (`30% / 30% / 20% / 10% / 10%`) independently at `+10 pp` and `-10 pp` (clamped at `0%` and renormalized so active weights sum to `100%`) against the synthetic Delhi baseline (**baseline top 3:** `#1 C004 (67.27)`, `#2 C002 (66.38)`, `#3 C007 (64.94)`):
+
+| Factor Perturbed (`±10 pp`) | Renormalized Target Weight | Top-3 Order Preserved? | Top-3 Set Preserved? | Resulting Top 3 (`candidate_id` · score) |
+| :--- | :---: | :---: | :---: | :--- |
+| `zone_suitability` `+10 pp` | `36.4%` | Yes | Yes | `C004` (`69.79`), `C002` (`68.98`), `C007` (`66.31`) |
+| `zone_suitability` `-10 pp` | `22.2%` | No | Yes | `C004` (`64.19`), `C007` (`63.26`), `C002` (`63.20`) |
+| `footfall_level` `+10 pp` | `36.4%` | No | No | `C002` (`69.43`), `C004` (`69.32`), `C003` (`64.82`) |
+| `footfall_level` `-10 pp` | `22.2%` | No | No | `C007` (`67.29`), `C004` (`64.75`), `C008` (`64.11`) |
+| `own_store_distance` `+10 pp` | `27.3%` | No | No | `C007` (`64.72`), `C008` (`63.45`), `C004` (`62.90`) |
+| `own_store_distance` `-10 pp` | `11.1%` | No | No | `C004` (`72.61`), `C002` (`71.87`), `C003` (`68.95`) |
+| `competitor_context` `+10 pp` | `18.2%` | No | No | `C007` (`68.13`), `C008` (`63.53`), `C004` (`61.15`) |
+| `competitor_context` `-10 pp` | `0.0%` | No | No | `C004` (`74.74`), `C002` (`73.75`), `C003` (`69.23`) |
+| `rent_cost` `+10 pp` | `18.2%` | No | No | `C004` (`68.39`), `C002` (`64.43`), `C006` (`63.89`) |
+| `rent_cost` `-10 pp` | `0.0%` | No | No | `C002` (`68.76`), `C001` (`66.76`), `C007` (`66.26`) |
+
+**Takeaway:** The top 3 **do not** stay identical across `±10 pp` shifts (`1 / 10` keeps the exact top-3 order; `2 / 10` keep the same top-3 set). `C004` remains in the top 3 in `9 / 10` perturbations (only leaving when rent cost drops to `0%`), while boosting `own_store_distance` or `competitor_context` elevates low-overlap, uncontested corridors (`C007`, `C008`) ahead of crowded hub locations (`C002`, `C003`).
+
+---
+
+## 9. Implementation Modules
+
+- **Scoring:** [`src/geopulse/recommendation/scoring.py`](src/geopulse/recommendation/scoring.py) — `0–100` factor normalization, configurable weights, and explicit missing-factor tracking.
+- **Overlap Proxy:** [`src/geopulse/recommendation/overlap.py`](src/geopulse/recommendation/overlap.py) — `EPSG:32643` store-distance and shared-zone/buffer overlap proxy calculations with explicit proxy explanations.
+- **Ranking & UI:** [`src/geopulse/recommendation/ranking.py`](src/geopulse/recommendation/ranking.py) and [`app/pages/3_Site_Recommendations.py`](app/pages/3_Site_Recommendations.py) — Ranked candidate table, score breakdown charts, recommendation thresholds, and rationales.

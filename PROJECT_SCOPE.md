@@ -12,7 +12,7 @@ Retailers frequently choose new store locations using static population or censu
 GeoPulse v1.0 uses a **synthetic Delhi retail mobility and store dataset** derived from `notebooks/GeoPulse_Store_Dataset.ipynb`:
 - **Selected Areas:** Connaught Place `(28.6315, 77.2167)`, Karol Bagh `(28.6519, 77.1909)`, Lajpat Nagar `(28.5677, 77.2433)`.
 - **Time Window:** `2025-01-01` to `2025-01-30` (30 days, hours `09:00–20:59`).
-- **Volume:** 100 synthetic devices, 60,000 GPS observations, 150 synthetic stores (50 per area), plus zone polygons and candidate sites to be added in Days 4–6.
+- **Volume:** 100 synthetic devices, 59,765 simulated GPS observations across all 8 Delhi zones (`Z001`–`Z007` active hubs/corridors and low-traffic `Z008`), 150 synthetic stores (50 per hub), 8 zone polygons, and 8 candidate sites.
 - **Coordinate Reference Systems (CRS):**
   - Storage / Input Lat-Lon: `EPSG:4326` (WGS 84)
   - Distance / Area Calculations: `EPSG:32643` (WGS 84 / UTM Zone 43N)
@@ -46,12 +46,12 @@ GeoPulse v1.0 uses a **synthetic Delhi retail mobility and store dataset** deriv
 ## 6. Success Criteria
 GeoPulse v1.0 is complete when a reviewer can clone the repository, install `requirements.txt`, launch the Streamlit dashboard with documented commands, load the safe Delhi sample datasets, filter zones by type and time, inspect hourly footfall, compare candidate sites with transparent score breakdowns, and see all core `pytest` checks pass.
 
-## 7. MVP Checklist (Day 1 Sign-Off)
+## 7. MVP Completion Checklist
 - [x] Problem statement, target users, and workflow documented
 - [x] Demo geography (`Delhi`) and CRS (`EPSG:4326` / `EPSG:32643`) locked
 - [x] Core v1.0 scope frozen (zones + footfall + candidate scoring + overlap proxy + dashboard)
-- [x] Safe sample datasets finalized and validated (Week 1, Days 4–7)
-- [x] Spatial join, hourly aggregation, and unit tests passing (Week 2, Days 8–14)
-- [x] Interactive Streamlit map, filters, KPIs, comparison, and overlays working (Week 3, Days 15–21)
-- [x] Suitability scoring, overlap indicator, documentation, E2E tests, and `v1.0.0` release complete (Week 4, Days 22–30)
+- [x] Safe sample datasets finalized and validated
+- [x] Spatial join, hourly aggregation, and unit tests passing
+- [x] Interactive Streamlit map, filters, KPIs, comparison, and overlays working
+- [x] Suitability scoring, overlap indicator, documentation, E2E tests, and `v1.0.0` release complete
 

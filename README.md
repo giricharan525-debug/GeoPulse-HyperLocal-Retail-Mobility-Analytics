@@ -32,7 +32,18 @@ GeoPulse solves this with a transparent end-to-end geospatial workflow:
 | :---: | :---: |
 | ![Footfall & Zone Comparison](docs/screenshots/day21_footfall_zone_comparison.png) | ![Site Recommendations](docs/screenshots/day28_site_recommendations.png) |
 
-*(An earlier Day 21 Week 4 placeholder screenshot also remains at [day21_site_recommendations_preview.png](docs/screenshots/day21_site_recommendations_preview.png); [day28_site_recommendations.png](docs/screenshots/day28_site_recommendations.png) shows the full Day 25–26 Recommendation View. Headless browser verification of every individual sidebar filter click is covered via Streamlit `AppTest` in `tests/test_dashboard_smoke.py`.)*
+---
+
+## Key Findings (Synthetic Delhi Demo Output)
+
+> **Synthetic Data Label:** Findings below come from `python -m geopulse.pipeline` on the **simulated Delhi dataset** (`data/sample/`, `RANDOM_SEED = 42`) and illustrative default weights—not verified store visits, real revenue, or proven sales cannibalization.
+
+- **Top-Ranked Site:** **`C004` — Karol Bagh Metro Plaza** (`Z002`, `commercial`) ranks **`#1` (`67.27 / 100`, `Review with Overlap Caution`)**, ahead of `#2 C002` (*CP Outer Ring Radial*, `66.38`) and `#3 C007` (*Janpath Corner Arcade*, `64.94`).
+- **Why `C004` Ranks First:** Strong commercial zoning (`95.0/100`), high synthetic footfall (`89.88/100` from `13,803` pings in `Z002`), and competitive monthly rent (`79.59/100` at `₹225,000/mo` vs. `₹310,000–₹420,000/mo` in `Z001`) outscore `#2 C002` and `#3 C007` despite `40` nearby competitors within `500 m` (`0.0/100`) and `192.2 m` own-store distance (`19.22/100`).
+- **What to Check Next:**
+  1. `C004` carries a **`High` overlap risk proxy** (`192.2 m` to nearest own store and `81.4%` `500 m` buffer overlap), so verify store-format fit, street-network barriers/walk times, and POS/loyalty history before approving a second Karol Bagh location.
+  2. Compare against **`C007` (`#3`, `64.94/100`, `Low` overlap proxy)** in mixed-use Janpath (`625.2 m` from nearest own store, `28.7%` buffer overlap, `0` competitors within `500 m`), which offers a much less saturated expansion option.
+  3. **Weight Sensitivity (`±10 pp` renormalized):** Top-3 sites **do not** remain identical across all `±10 pp` factor weight shifts (`1/10` preserves exact top-3 order; `2/10` preserves the `{C004, C002, C007}` set, with `C004` staying top-3 in `9/10` perturbations), because boosting `own_store_distance` or `competitor_context` elevates `C007` and `C008` over crowded hubs ([sensitivity table](SCORING_METHODOLOGY.md#8-weight-sensitivity-check-10-percentage-points-renormalized)).
 
 ---
 
@@ -44,6 +55,8 @@ geopulse/
 ├── LICENSE
 ├── .gitignore
 ├── .env.example
+├── .github/
+│   └── workflows/ci.yml              # GitHub Actions pytest + validation CI
 ├── .streamlit/config.toml            # Light SaaS theme & Streamlit config
 ├── pyproject.toml                    # Package metadata (`src/` layout) & pytest settings
 ├── requirements.txt                  # Core geospatial, dashboard, and test dependencies
@@ -97,7 +110,7 @@ geopulse/
 │   └── test_dashboard_smoke.py
 └── outputs/
     ├── figures/
-    └── reports/                      # Daily progress & Day 27 edge-case test reports
+    └── reports/                      # Development & edge-case test reports
 ```
 
 ---
@@ -111,11 +124,11 @@ geopulse/
    ```
    *(On macOS/Linux: `python3 -m venv .venv && source .venv/bin/activate`)*
 
-2. **Install dependencies and editable `geopulse` package:**
+2. **Install dependencies:**
    ```powershell
    pip install -r requirements.txt
-   pip install --no-deps -e .
    ```
+   *(You can launch the Streamlit dashboard immediately after this step. To also run `python -m geopulse...` CLI modules from outside `pytest`, install the editable package: `pip install --no-deps -e .`)*
 
 3. **Run data validation & the end-to-end pipeline:**
    ```powershell
@@ -163,7 +176,7 @@ GeoPulse is packaged for zero-secret cloud or clean virtual-environment deployme
 - [docs/limitations.md](docs/limitations.md) — Synthetic sampling nuances, proxy caveats, and technical limits
 - [docs/deployment.md](docs/deployment.md) — Streamlit Cloud & clean-venv deployment checklist
 - [outputs/reports/day_27_edge_case_test_report.md](outputs/reports/day_27_edge_case_test_report.md) — Edge-case test matrix and bug fixes
-- [outputs/reports/v1_0_0_release_audit.md](outputs/reports/v1_0_0_release_audit.md) — Day 30 final deliverable checklist and `v1.0.0` release audit
+- [outputs/reports/v1_0_0_release_audit.md](outputs/reports/v1_0_0_release_audit.md) — Release deliverable checklist and `v1.0.0` audit
 
 ## Project Status
-**GeoPulse `v1.0.0` Released (Days 1–30 Complete)** — Data ingestion and validation, `EPSG:4326` / `EPSG:32643` spatial processing, hourly/daily footfall analytics, 4-page interactive Streamlit dashboard (Overview, Zone Map + overlays, Footfall & Zone Comparison, Site Recommendations), `0–100` suitability scoring, overlap risk proxy indicators, 49 passing `pytest` checks, and complete documentation/deployment prep.
+**GeoPulse `v1.0.0` Released** — Data ingestion and validation, `EPSG:4326` / `EPSG:32643` spatial processing, hourly/daily footfall analytics, 4-page interactive Streamlit dashboard (Overview, Zone Map + overlays, Footfall & Zone Comparison, Site Recommendations), `0–100` suitability scoring, overlap risk proxy indicators, `53` passing `pytest` checks, GitHub Actions CI, and complete documentation/deployment prep.

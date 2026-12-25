@@ -1,4 +1,4 @@
-# GeoPulse — Deployment & Packaging Guide (Day 29)
+# GeoPulse — Deployment & Packaging Guide
 
 > **Data Guardrail:** Any deployed instance using `data/sample/` serves **synthetic Delhi demo data**. Ensure synthetic-data notices stay enabled in the UI (`app/ui_shared.py`), and never commit `.env`, `.venv/`, `.streamlit/secrets.toml`, or private raw GPS files (`data/raw/*`).
 

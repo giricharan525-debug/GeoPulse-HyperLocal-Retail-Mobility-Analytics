@@ -346,3 +346,49 @@ def test_classify_recommendation_label_and_rank_explain_candidates() -> None:
     assert empty_ranked.empty
     assert "recommendation_label" in empty_ranked.columns
     assert "recommendation_rationale" in empty_ranked.columns
+
+
+def test_weight_sensitivity_ten_percentage_points_renormalized() -> None:
+    from geopulse.config import DEFAULT_SCORING_WEIGHTS
+
+    datasets = load_all_geospatial_data()
+    join_res = assign_points_to_zones(datasets["mobility_points"], datasets["zones"])
+    zone_summary = summarize_zones(
+        aggregate_hourly_footfall(join_res.matched_points),
+        zones_gdf=datasets["zones"],
+    )
+
+    baseline = rank_and_explain_candidates(
+        datasets["candidate_sites"],
+        zones_gdf=datasets["zones"],
+        zone_summary_df=zone_summary,
+        stores_gdf=datasets["stores"],
+    )
+    baseline_top3 = list(baseline["candidate_id"].head(3))
+    assert baseline_top3 == ["C004", "C002", "C007"]
+
+    exact_order_matches = 0
+    same_set_matches = 0
+    c004_in_top3 = 0
+    for key in DEFAULT_SCORING_WEIGHTS:
+        for delta in (0.10, -0.10):
+            perturbed = dict(DEFAULT_SCORING_WEIGHTS)
+            perturbed[key] = round(max(0.0, perturbed[key] + delta), 4)
+            res = rank_and_explain_candidates(
+                datasets["candidate_sites"],
+                zones_gdf=datasets["zones"],
+                zone_summary_df=zone_summary,
+                stores_gdf=datasets["stores"],
+                weights=perturbed,
+            )
+            top3 = list(res["candidate_id"].head(3))
+            if top3 == baseline_top3:
+                exact_order_matches += 1
+            if set(top3) == set(baseline_top3):
+                same_set_matches += 1
+            if "C004" in top3:
+                c004_in_top3 += 1
+
+    assert exact_order_matches == 1
+    assert same_set_matches == 2
+    assert c004_in_top3 == 9

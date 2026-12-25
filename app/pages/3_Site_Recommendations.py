@@ -36,7 +36,7 @@ configure_page("Site Recommendations", page_icon="🏬")
 render_page_header(
     "Candidate Site Recommendations",
     "Transparent 0–100 suitability rankings, factor contribution breakdowns, and EPSG:32643 store overlap proxies.",
-    badge_text="Day 25 · Recommendations",
+    badge_text="Delhi Pilot · Recommendations",
 )
 render_synthetic_banner()
 st.info(OVERLAP_PROXY_DISCLAIMER)
@@ -46,7 +46,7 @@ _DEFAULT_WEIGHT_PCTS = {k: int(round(v * 100)) for k, v in DEFAULT_SCORING_WEIGH
 with st.sidebar:
     render_html_block(
         """
-        <div class="gp-sb-box"><div class="gp-sb-label">Day 25 · Scoring Weights</div>
+        <div class="gp-sb-box"><div class="gp-sb-label">Scoring Weights</div>
         Adjust relative factor importance (auto-normalized to 100%) and missing-factor behavior.</div>
         """
     )

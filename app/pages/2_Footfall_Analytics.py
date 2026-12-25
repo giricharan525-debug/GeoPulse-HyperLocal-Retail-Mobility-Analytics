@@ -33,7 +33,7 @@ configure_page("Footfall Analytics", page_icon="📈")
 render_page_header(
     "Footfall Analytics & Zone Comparison",
     "Hourly demand distribution and side-by-side zone comparison across Delhi study hubs connected to Zone Type, Date, and Hour filters.",
-    badge_text="Day 19 · Zone Comparison",
+    badge_text="Delhi Pilot · Zone Comparison",
 )
 render_synthetic_banner()
 
@@ -81,7 +81,7 @@ st.markdown("<div style='height:10px;'></div>", unsafe_allow_html=True)
 
 with st.container(border=True):
     render_card_header(
-        "Zone Comparison (Day 19)",
+        "Zone Comparison",
         "Select at least two zones to compare hourly traffic profiles, daily totals, unique devices, and peak times side by side",
         pill_text="Compare 2+ Zones",
         pill_tone="teal",
